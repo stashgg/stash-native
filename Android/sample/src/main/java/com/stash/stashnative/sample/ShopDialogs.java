@@ -19,7 +19,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.List;
 
-/** The Shop tab's settings and purchase-result modals, drawn in the shop's modal frame. */
+/** The Sample Shop's purchase-result modal, drawn in the shop's modal frame. */
 final class ShopDialogs {
 
   // Measured from shop_modal_base.png (919 x 949): header band, title line and content insets.
@@ -30,57 +30,6 @@ final class ShopDialogs {
   private static final float BOTTOM_INSET = 29f / 949f;
 
   private ShopDialogs() {}
-
-  /** Lets the player pick card or browser checkout and the Link test account. */
-  static Dialog showSettings(Activity activity, ShopInventory inventory, Runnable onSaved) {
-    final boolean[] browser = {inventory.browserCheckout()};
-    final boolean[] linkTest = {inventory.linkTestMode()};
-    Frame frame = new Frame(activity, activity.getString(R.string.shop_settings_title), 1.5f);
-
-    LinearLayout body = frame.body;
-    body.addView(sectionLabel(activity, R.string.shop_checkout_mode));
-    View[] modes = new View[2];
-    Runnable[] refresh = new Runnable[1];
-    modes[0] = optionRow(activity, R.string.shop_mode_in_app, R.string.shop_mode_in_app_detail,
-        () -> {
-          browser[0] = false;
-          refresh[0].run();
-        });
-    modes[1] = optionRow(activity, R.string.shop_mode_browser, R.string.shop_mode_browser_detail,
-        () -> {
-          browser[0] = true;
-          refresh[0].run();
-        });
-    body.addView(modes[0]);
-    body.addView(modes[1]);
-    body.addView(sectionLabel(activity, R.string.shop_account));
-    View link = optionRow(activity, R.string.shop_link_test, R.string.shop_link_test_detail,
-        () -> {
-          linkTest[0] = !linkTest[0];
-          refresh[0].run();
-        });
-    body.addView(link);
-    refresh[0] = () -> {
-      setSelected(modes[0], !browser[0]);
-      setSelected(modes[1], browser[0]);
-      setSelected(link, linkTest[0]);
-    };
-    refresh[0].run();
-
-    Dialog dialog = frame.dialog;
-    frame.footer.addView(gameButton(activity, R.drawable.shop_button_red, 0xFF6A0F1A,
-        activity.getString(R.string.shop_cancel), dialog::dismiss), weighted());
-    View gap = new View(activity);
-    frame.footer.addView(gap, new LinearLayout.LayoutParams(dp(activity, 12), 1));
-    frame.footer.addView(gameButton(activity, R.drawable.shop_button_green, 0xFF0F4C2A,
-        activity.getString(R.string.shop_save), () -> {
-          inventory.saveSettings(browser[0], linkTest[0]);
-          dialog.dismiss();
-          onSaved.run();
-        }), weighted());
-    dialog.show();
-    return dialog;
-  }
 
   /**
    * Shows the outcome of a purchase. On success {@code grants} lists what was delivered; on
@@ -214,60 +163,6 @@ final class ShopDialogs {
         window.setLayout(width, height);
       }
     }
-  }
-
-  private static View optionRow(Activity activity, int titleRes, int detailRes, Runnable onTap) {
-    LinearLayout row = new LinearLayout(activity);
-    row.setOrientation(LinearLayout.HORIZONTAL);
-    row.setGravity(Gravity.CENTER_VERTICAL);
-    int pad = dp(activity, 12);
-    row.setPadding(pad, pad, pad, pad);
-    ImageView tick = new ImageView(activity);
-    tick.setId(android.R.id.icon);
-    row.addView(tick, new LinearLayout.LayoutParams(dp(activity, 26), dp(activity, 26)));
-    LinearLayout texts = new LinearLayout(activity);
-    texts.setOrientation(LinearLayout.VERTICAL);
-    texts.addView(text(activity, activity.getString(titleRes), 0xFF5A4030, 15));
-    TextView detail = text(activity, activity.getString(detailRes), 0xFF8B6E50, 12);
-    detail.setTypeface(Typeface.DEFAULT);
-    texts.addView(detail);
-    LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
-        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-    textParams.setMarginStart(dp(activity, 12));
-    row.addView(texts, textParams);
-    row.setOnClickListener(v -> onTap.run());
-    LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    rowParams.bottomMargin = dp(activity, 8);
-    row.setLayoutParams(rowParams);
-    return row;
-  }
-
-  private static void setSelected(View row, boolean selected) {
-    GradientDrawable background = new GradientDrawable();
-    background.setColor(selected ? 0xFFFFE3A3 : 0xFFFFF6E0);
-    background.setCornerRadius(dp(row.getContext(), 12));
-    background.setStroke(dp(row.getContext(), 2.5f), selected ? 0xFFB97A12 : 0xFF8C6A3A);
-    row.setBackground(background);
-    row.setSelected(selected);
-    ImageView tick = row.findViewById(android.R.id.icon);
-    if (selected) {
-      tick.setImageResource(R.drawable.shop_icon_tick);
-      tick.setBackground(null);
-    } else {
-      tick.setImageDrawable(null);
-      GradientDrawable box = new GradientDrawable();
-      box.setColor(0xFFFFEBC0);
-      box.setCornerRadius(dp(row.getContext(), 6));
-      box.setStroke(dp(row.getContext(), 2), 0xFF8C6A3A);
-      tick.setBackground(box);
-    }
-  }
-
-  private static View sectionLabel(Activity activity, int labelRes) {
-    TextView label = text(activity, activity.getString(labelRes), 0xFF5A4030, 13);
-    label.setPadding(0, dp(activity, 6), 0, dp(activity, 8));
-    return label;
   }
 
   private static View grantChip(Activity activity, ShopCatalog.Grant grant) {

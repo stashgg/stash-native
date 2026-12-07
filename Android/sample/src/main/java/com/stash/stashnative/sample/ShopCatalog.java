@@ -15,10 +15,7 @@ import org.json.JSONObject;
 final class ShopCatalog {
 
   /** External account id the shop checks out as. */
-  static final String DEFAULT_USER_ID = "sample_user_001";
-
-  /** External account id for trying account linking. */
-  static final String LINK_TEST_USER_ID = "test_link";
+  static final String USER_ID = "sample_user_001";
 
   /** One product card. */
   static final class Product {
@@ -61,16 +58,16 @@ final class ShopCatalog {
   }
 
   static final List<Product> PRODUCTS = Collections.unmodifiableList(Arrays.asList(
-      new Product("starter_pack", "Starter Pack", "4.99", "IOS", "Stripe-like UI",
+      new Product("adventurer_pouch", "Adventurer's Pouch", "4.99", "IOS", "Stripe-like UI",
           R.drawable.shop_icon_gem, R.drawable.shop_card_purple,
           R.drawable.shop_item_slot_purple),
-      new Product("gold_chest", "Gold Chest", "19.99", "IOS", "Stripe-like UI",
+      new Product("shadow_chest", "Shadow Chest", "19.99", "IOS", "Stripe-like UI",
           R.drawable.shop_icon_chest_ruby, R.drawable.shop_card_yellow,
           R.drawable.shop_item_slot_yellow),
-      new Product("battle_pass", "Battle Pass", "9.99", "ANDROID", "Galleon-like UI",
+      new Product("warrior_pass", "Warrior's Pass", "9.99", "ANDROID", "Galleon-like UI",
           R.drawable.shop_icon_adventure, R.drawable.shop_card_green,
           R.drawable.shop_item_slot_green),
-      new Product("mega_bundle", "Mega Bundle", "49.99", "ANDROID", "Galleon-like UI",
+      new Product("dragons_hoard", "Dragon's Hoard", "49.99", "ANDROID", "Galleon-like UI",
           R.drawable.shop_icon_store, R.drawable.shop_card_red,
           R.drawable.shop_item_slot_red)));
 
@@ -80,7 +77,7 @@ final class ShopCatalog {
    * Request body for /sdk/server/checkout_links/generate_quick_pay_url. In a real game the
    * backend builds and signs this; the sample does it in-app with the selected instance.
    */
-  static String checkoutPayload(Product product, boolean linkTestMode) {
+  static String checkoutPayload(Product product) {
     try {
       JSONObject item = new JSONObject();
       item.put("id", product.id);
@@ -88,7 +85,7 @@ final class ShopCatalog {
       item.put("pricePerItem", product.price);
       item.put("quantity", 1);
       JSONObject user = new JSONObject();
-      user.put("id", linkTestMode ? LINK_TEST_USER_ID : DEFAULT_USER_ID);
+      user.put("id", USER_ID);
       user.put("platform", product.platform);
       JSONObject body = new JSONObject();
       body.put("item", item);
@@ -105,18 +102,18 @@ final class ShopCatalog {
   static List<Grant> grantsFor(Product product) {
     List<Grant> grants = new ArrayList<>();
     switch (product.id) {
-      case "starter_pack":
+      case "adventurer_pouch":
         grants.add(new Grant("500 Gems", R.drawable.shop_icon_gem));
         grants.add(new Grant("3 Boosters", R.drawable.shop_icon_coin));
         break;
-      case "gold_chest":
+      case "shadow_chest":
         grants.add(new Grant("2,500 Gems", R.drawable.shop_icon_gem));
         grants.add(new Grant("Epic Skin", R.drawable.shop_icon_armor));
         break;
-      case "battle_pass":
+      case "warrior_pass":
         grants.add(new Grant("Season XII Access", R.drawable.shop_icon_adventure));
         break;
-      case "mega_bundle":
+      case "dragons_hoard":
         grants.add(new Grant("10,000 Gems", R.drawable.shop_icon_gem));
         grants.add(new Grant("Legendary Set", R.drawable.shop_icon_store));
         break;

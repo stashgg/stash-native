@@ -2,8 +2,8 @@
 //  ViewController+Shop.swift
 //  StashNativeSample
 //
-//  The Shop tab: shows the mock store, buys through a real checkout link, and turns the
-//  SDK's payment callbacks into the shop's result modals.
+//  The Sample Shop tab: shows the mock store, buys through a real checkout link opened in the
+//  card the Settings tab configures, and turns the SDK's payment callbacks into result modals.
 //
 
 import UIKit
@@ -11,7 +11,8 @@ import StashNative
 
 extension ViewController: ShopViewDelegate {
 
-    /// Shows the Shop over the test screens when its tab is selected; the tab bar stays.
+    /// Shows the shop over the test screens when its tab is selected. It fills the screen,
+    /// behind the status bar and the tab bar, which stays on top.
     func updateShopVisibility() {
         let show = currentTab == .shop
         if show && shopView.superview == nil {
@@ -21,7 +22,7 @@ extension ViewController: ShopViewDelegate {
                 shopView.topAnchor.constraint(equalTo: view.topAnchor),
                 shopView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 shopView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                shopView.bottomAnchor.constraint(equalTo: tabBar.topAnchor)
+                shopView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
             ])
         }
         if shopView.superview != nil {
@@ -30,11 +31,18 @@ extension ViewController: ShopViewDelegate {
         tableView.isHidden = show
         navigationController?.setNavigationBarHidden(show, animated: false)
         if show {
+            updateShopInsets()
             shopView.refresh()
             callbackChipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         }
         applyOrientationLock()
         navigationController?.setNeedsStatusBarAppearanceUpdate()
+    }
+
+    /// Keeps the shop's content above the tab bar, which floats over its background.
+    func updateShopInsets() {
+        guard shopView.superview != nil else { return }
+        shopView.bottomObstruction = max(0, view.bounds.height - tabBar.frame.minY)
     }
 
     /// Re-reads supportedInterfaceOrientations and rotates to match.
@@ -51,8 +59,7 @@ extension ViewController: ShopViewDelegate {
 
     func shopView(_ shopView: ShopView, didBuy product: ShopProduct) {
         guard !shopRequestInFlight, !StashNative.sharedInstance().isCurrentlyPresented else { return }
-        let browser = shopInventory.browserCheckout
-        let body = ShopCatalog.checkoutPayload(for: product, linkTestMode: shopInventory.linkTestMode)
+        let body = ShopCatalog.checkoutPayload(for: product)
         cancelGenerateRequest()
         shopRequestInFlight = true
         shopView.setBusy(product.productId)
@@ -60,7 +67,7 @@ extension ViewController: ShopViewDelegate {
                         failureMessage: "Could not create a checkout link. Check the selected instance "
                             + "on the Instances tab.",
                         onSuccess: { [weak self] url in
-                            self?.openShopCheckout(url, product: product, browser: browser)
+                            self?.openShopCheckout(url, product: product)
                         },
                         onFailure: { [weak self] message in
                             self?.failShopRequest(product, message: message)
@@ -74,29 +81,12 @@ extension ViewController: ShopViewDelegate {
         }
     }
 
-    func shopViewDidToggleOrientation(_ shopView: ShopView) {
-        shopInventory.landscape.toggle()
-        shopView.refresh()
-        applyOrientationLock()
-    }
-
-    func shopViewDidOpenSettings(_ shopView: ShopView) {
-        present(ShopModalViewController.settings(inventory: shopInventory) {}, animated: true)
-    }
-
-    /// In-app checkout opens the card in portrait: in a landscape-locked shop the SDK shows it in
-    /// its own portrait window and the game keeps its orientation.
-    private func openShopCheckout(_ url: String, product: ShopProduct, browser: Bool) {
+    /// Opens the card with the Test tab's options, as set on the Settings tab.
+    private func openShopCheckout(_ url: String, product: ShopProduct) {
         shopRequestInFlight = false
         shopView.setBusy(nil)
         shopPending = product
-        if browser {
-            StashNative.sharedInstance().openBrowser(withURL: url, from: self, config: browserConfig)
-        } else {
-            let config = StashNativeCardConfig()
-            config.orientationPreference = .portrait
-            StashNative.sharedInstance().openCard(withURL: url, from: self, config: config)
-        }
+        StashNative.sharedInstance().openCard(withURL: url, from: self, config: buildCardConfig())
     }
 
     private func failShopRequest(_ product: ShopProduct, message: String) {
@@ -131,7 +121,7 @@ extension ViewController: ShopViewDelegate {
         present(modal, animated: true)
     }
 
-    /// Browser checkout reports its result through the stashdemo:// deeplink.
+    /// A checkout that ends in the browser reports its result through the stashdemo:// deeplink.
     static func handleShopDeepLink(success: Bool) -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for window in scenes.flatMap({ $0.windows }) {

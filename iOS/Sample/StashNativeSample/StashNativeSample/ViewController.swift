@@ -301,11 +301,12 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
             tabBar.intrinsicContentSize.height + view.safeAreaInsets.bottom
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateShopInsets()
+    }
+
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        // The Shop locks to portrait or landscape like a game; the toggle sits in its top bar.
-        if currentTab == .shop {
-            return shopInventory.landscape ? .landscape : .portrait
-        }
         return lockLandscape ? .landscape : .all
     }
 
@@ -351,7 +352,7 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
         let api = UITabBarItem(
             title: "Instances", image: UIImage(systemName: "key"), tag: Tab.api.rawValue)
         let shop = UITabBarItem(
-            title: "Shop", image: UIImage(systemName: "bag"), tag: Tab.shop.rawValue)
+            title: "Sample Shop", image: UIImage(systemName: "bag"), tag: Tab.shop.rawValue)
         tabBar.items = [test, settings, shop, api]
         tabBar.selectedItem = test
         tabBar.delegate = self

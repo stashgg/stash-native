@@ -2,7 +2,7 @@
 //  ShopModalViewController.swift
 //  StashNativeSample
 //
-//  The Shop tab's settings and purchase-result modals, drawn in the shop's modal frame.
+//  The Sample Shop's purchase-result modal, drawn in the shop's modal frame.
 //
 
 import UIKit
@@ -105,42 +105,6 @@ final class ShopModalViewController: UIViewController {
         footer.addArrangedSubview(button)
     }
 
-    // MARK: - Settings
-
-    /// Lets the player pick card or browser checkout and the Link test account.
-    static func settings(inventory: ShopInventory, onSave: @escaping () -> Void) -> ShopModalViewController {
-        let modal = ShopModalViewController(title: "SETTINGS", heightRatio: 1.5)
-        var browser = inventory.browserCheckout
-        var linkTest = inventory.linkTestMode
-        modal.loadViewIfNeeded()
-        let inApp = ShopOptionRow(title: "In-App Checkout", detail: "Show the checkout card in the game, in portrait.")
-        let browserRow = ShopOptionRow(title: "Browser Checkout", detail: "Show checkout in the in-game browser.")
-        let link = ShopOptionRow(title: "Link test mode",
-                                 detail: "Check out as the test_link account to try account linking.")
-        let refresh = {
-            inApp.isOn = !browser
-            browserRow.isOn = browser
-            link.isOn = linkTest
-        }
-        inApp.onTap = { browser = false; refresh() }
-        browserRow.onTap = { browser = true; refresh() }
-        link.onTap = { linkTest.toggle(); refresh() }
-        refresh()
-        modal.body.addArrangedSubview(ShopText.section("CHECKOUT MODE"))
-        [inApp, browserRow].forEach { modal.body.addArrangedSubview($0) }
-        modal.body.addArrangedSubview(ShopText.section("ACCOUNT"))
-        modal.body.addArrangedSubview(link)
-        modal.addButton("CANCEL", image: "Shop/button_red", color: 0x6A0F1A) { [weak modal] in
-            modal?.dismiss(animated: true)
-        }
-        modal.addButton("SAVE", image: "Shop/button_green", color: 0x0F4C2A) { [weak modal] in
-            inventory.saveSettings(browserCheckout: browser, linkTestMode: linkTest)
-            modal?.dismiss(animated: true)
-            onSave()
-        }
-        return modal
-    }
-
     // MARK: - Result
 
     /// The outcome of a purchase: on success `grants` lists what was delivered; on failure
@@ -179,72 +143,6 @@ final class ShopModalViewController: UIViewController {
         case 1: return "\(grants[0].label) delivered to your inventory"
         default: return "\(grants.count) items delivered to your inventory"
         }
-    }
-}
-
-extension ShopText {
-    static func section(_ text: String) -> UILabel {
-        let label = label(text, size: 13, color: UIColor(rgb: 0x5A4030))
-        label.textAlignment = .natural
-        return label
-    }
-}
-
-/// A selectable row with a tick box, used for the settings choices.
-final class ShopOptionRow: UIControl {
-    var onTap: (() -> Void)?
-    var isOn = false {
-        didSet { applyState() }
-    }
-    private let tick = UIImageView()
-
-    init(title: String, detail: String) {
-        super.init(frame: .zero)
-        layer.cornerRadius = 12
-        layer.borderWidth = 2.5
-        let titleLabel = ShopText.label(title, size: 15, color: UIColor(rgb: 0x5A4030))
-        titleLabel.textAlignment = .natural
-        let detailLabel = UILabel()
-        detailLabel.text = detail
-        detailLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        detailLabel.textColor = UIColor(rgb: 0x8B6E50)
-        detailLabel.numberOfLines = 0
-        let texts = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-        texts.axis = .vertical
-        texts.spacing = 2
-        let row = UIStackView(arrangedSubviews: [tick, texts])
-        row.spacing = 12
-        row.alignment = .center
-        row.isUserInteractionEnabled = false
-        row.translatesAutoresizingMaskIntoConstraints = false
-        tick.layer.cornerRadius = 6
-        tick.layer.borderWidth = 2
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            tick.widthAnchor.constraint(equalToConstant: 26),
-            tick.heightAnchor.constraint(equalToConstant: 26)
-        ])
-        accessibilityLabel = title
-        isAccessibilityElement = true
-        addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
-        applyState()
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
-
-    private func applyState() {
-        backgroundColor = UIColor(rgb: isOn ? 0xFFE3A3 : 0xFFF6E0)
-        layer.borderColor = UIColor(rgb: isOn ? 0xB97A12 : 0x8C6A3A).cgColor
-        tick.image = isOn ? UIImage(named: "Shop/tickV1_icon_128px") : nil
-        tick.backgroundColor = isOn ? .clear : UIColor(rgb: 0xFFEBC0)
-        tick.layer.borderColor = isOn ? UIColor.clear.cgColor : UIColor(rgb: 0x8C6A3A).cgColor
-        accessibilityTraits = isOn ? [.button, .selected] : [.button]
     }
 }
 

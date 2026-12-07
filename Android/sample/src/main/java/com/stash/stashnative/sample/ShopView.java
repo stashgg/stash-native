@@ -5,7 +5,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -16,13 +15,20 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.widget.TextViewCompat;
 import com.stash.stashnative.StashNative;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The Shop tab: a mock game store in the style of the Stash Pay demo app. Tapping a price asks
- * the host to create a checkout link and open it; the host reports the result back.
+ * The Sample Shop tab: a mock game store in the style of the Stash Pay demo app. It fills the
+ * whole screen, behind the status bar and the bottom navigation, and keeps its content inside
+ * the insets it is given. Tapping a price asks the host to create a checkout link and open it.
+ *
+ * <p>Layout: in landscape the four cards sit in one centered row, each about 47% of the screen
+ * height tall and the row at most 70% of the width; in portrait they form a 2x2 grid that fits
+ * the width and scrolls only when it cannot fit. Cards keep the demo's 0.72 aspect ratio, and one
+ * scale factor, derived from the card width, sizes the cards' text, the top bar and the footnote.
  */
 @SuppressLint("ViewConstructor") // Built in code with its inventory and listener, never inflated.
 final class ShopView extends FrameLayout {
@@ -30,43 +36,40 @@ final class ShopView extends FrameLayout {
   /** What the shop asks its host to do. */
   interface Listener {
     void onBuy(ShopCatalog.Product product);
-
-    void onToggleOrientation();
-
-    void onOpenSettings();
   }
 
+  static final float CARD_ASPECT = 0.72f;
+  /** Card width, in dp, at which the scale factor is 1. */
+  private static final float REFERENCE_CARD_WIDTH_DP = 150f;
+  /** Smallest card height in dp; below it the cards scroll instead of shrinking. */
+  private static final float MIN_CARD_HEIGHT_DP = 150f;
   private static final int BAR_COLOR = 0xFF1F1B2E;
   private static final int CHIP_COLOR = 0xFF13101F;
-  private static final float CARD_ASPECT = 0.72f;
-  /** Smallest landscape card height; below it the row scrolls instead of shrinking further. */
-  private static final int MIN_CARD_HEIGHT_DP = 150;
 
   private final Listener listener;
   private final ShopInventory inventory;
-  private final LinearLayout topBar;
-  private final LinearLayout gemsChip;
-  private final TextView gemsText;
-  private final LinearLayout boostersChip;
-  private final TextView boostersText;
-  private final ImageView orientationIcon;
-  private final LinearLayout grid;
-  private final TextView footnote;
+  private final ScrollView scroll;
+  private final FrameLayout content;
   private final List<CardViews> cards = new ArrayList<>();
-  private int topInset;
-  private int columns;
+  private View topBar;
+  private TextView footnote;
+  private int insetLeft;
+  private int insetTop;
+  private int insetRight;
+  private int insetBottom;
+  private float scale = 1f;
   private String busyProductId;
 
   /** Views of one product card that change with the busy state. */
   private static final class CardViews {
     final ShopCatalog.Product product;
-    final View root;
+    final View button;
     final TextView price;
     final ProgressBar spinner;
 
-    CardViews(ShopCatalog.Product product, View root, TextView price, ProgressBar spinner) {
+    CardViews(ShopCatalog.Product product, View button, TextView price, ProgressBar spinner) {
       this.product = product;
-      this.root = root;
+      this.button = button;
       this.price = price;
       this.spinner = spinner;
     }
@@ -76,96 +79,36 @@ final class ShopView extends FrameLayout {
     super(context);
     this.inventory = inventory;
     this.listener = listener;
-
     addView(new ShopBackgroundView(context), matchParent());
-
-    ScrollView scroll = new ScrollView(context);
+    scroll = new ScrollView(context);
     scroll.setClipToPadding(false);
     scroll.setFillViewport(true);
-    grid = new LinearLayout(context);
-    grid.setOrientation(LinearLayout.VERTICAL);
-    scroll.addView(grid, new ScrollView.LayoutParams(
+    content = new FrameLayout(context);
+    scroll.addView(content, new ScrollView.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     addView(scroll, matchParent());
-
-    topBar = new LinearLayout(context);
-    topBar.setOrientation(LinearLayout.HORIZONTAL);
-    topBar.setGravity(Gravity.CENTER_VERTICAL);
-    GradientDrawable barBackground = new GradientDrawable();
-    barBackground.setColor(BAR_COLOR);
-    float radius = dp(28);
-    barBackground.setCornerRadii(new float[] {0, 0, 0, 0, radius, radius, radius, radius});
-    topBar.setBackground(barBackground);
-    topBar.setElevation(dp(6));
-
-    ImageView wordmark = new ImageView(context);
-    wordmark.setImageResource(R.drawable.shop_stash_wordmark);
-    // The wordmark takes the space the counts leave, up to its full size.
-    wordmark.setScaleType(ImageView.ScaleType.FIT_START);
-    wordmark.setContentDescription(context.getString(R.string.shop_brand));
-    LinearLayout.LayoutParams wordmarkParams = new LinearLayout.LayoutParams(0, dp(28), 1f);
-    wordmarkParams.setMarginEnd(dp(8));
-    topBar.addView(wordmark, wordmarkParams);
-
-    gemsText = new TextView(context);
-    gemsChip = resourceChip(R.drawable.shop_icon_gem, gemsText, R.string.shop_gems);
-    topBar.addView(gemsChip);
-    boostersText = new TextView(context);
-    boostersChip = resourceChip(R.drawable.shop_icon_coin, boostersText, R.string.shop_boosters);
-    topBar.addView(boostersChip);
-
-    orientationIcon = new ImageView(context);
-    topBar.addView(iconChip(orientationIcon, v -> listener.onToggleOrientation()));
-    ImageView settingsIcon = new ImageView(context);
-    settingsIcon.setImageResource(R.drawable.shop_icon_settings);
-    settingsIcon.setColorFilter(Color.WHITE);
-    settingsIcon.setContentDescription(context.getString(R.string.shop_settings));
-    View settingsChip = iconChip(settingsIcon, v -> listener.onOpenSettings());
-    ((LinearLayout.LayoutParams) settingsChip.getLayoutParams()).setMarginStart(dp(8));
-    topBar.addView(settingsChip);
-    addView(topBar, new FrameLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-    footnote = new TextView(context);
-    footnote.setText(context.getString(R.string.shop_sdk_version, StashNative.getVersion()));
-    footnote.setTextColor(0xFFEDE3FF);
-    footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-    footnote.setTypeface(Typeface.DEFAULT_BOLD);
-    footnote.setPadding(dp(12), dp(5), dp(12), dp(5));
-    GradientDrawable pill = new GradientDrawable();
-    pill.setColor(0xCC1F1B2E);
-    pill.setCornerRadius(dp(20));
-    pill.setStroke(Math.max(1, dp(1.5f)), Color.BLACK);
-    footnote.setBackground(pill);
-    FrameLayout.LayoutParams footParams = new FrameLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-    footParams.bottomMargin = dp(8);
-    addView(footnote, footParams);
-
-    refresh();
   }
 
-  /** Status bar height; the bar draws behind the status bar and pads its content below it. */
-  void setTopInset(int inset) {
-    topInset = inset;
-    topBar.setPadding(dp(16), inset + dp(8), dp(12), dp(12));
-    updateGridPadding();
+  /**
+   * Space the shop must keep its content out of: the status bar on top, a cutout or side
+   * navigation on the sides, and the bottom navigation below. The background still fills it.
+   */
+  void setInsets(int left, int top, int right, int bottom) {
+    if (left == insetLeft && top == insetTop && right == insetRight && bottom == insetBottom) {
+      return;
+    }
+    insetLeft = left;
+    insetTop = top;
+    insetRight = right;
+    insetBottom = bottom;
+    post(this::layoutShop);
   }
 
-  /** Re-reads the inventory and the orientation lock. */
+  /** Re-reads the inventory into the top bar. */
   void refresh() {
-    int gems = inventory.gems();
-    int boosters = inventory.boosters();
-    gemsText.setText(ShopCatalog.formatCount(gems));
-    boostersText.setText(ShopCatalog.formatCount(boosters));
-    gemsChip.setVisibility(gems > 0 ? VISIBLE : GONE);
-    boostersChip.setVisibility(boosters > 0 ? VISIBLE : GONE);
-    boolean landscape = inventory.landscape();
-    orientationIcon.setImageResource(
-        landscape ? R.drawable.ic_shop_lock_landscape : R.drawable.ic_shop_lock_portrait);
-    orientationIcon.setContentDescription(getContext().getString(
-        landscape ? R.string.shop_lock_landscape : R.string.shop_lock_portrait));
+    if (getWidth() > 0) {
+      layoutShop();
+    }
   }
 
   /** Shows a spinner on the product being bought and disables the others; null clears it. */
@@ -175,73 +118,180 @@ final class ShopView extends FrameLayout {
       boolean busy = card.product.id.equals(productId);
       card.spinner.setVisibility(busy ? VISIBLE : GONE);
       card.price.setVisibility(busy ? INVISIBLE : VISIBLE);
-      card.root.setEnabled(productId == null);
-      card.root.setAlpha(productId == null || busy ? 1f : 0.6f);
+      card.button.setEnabled(productId == null);
+      ((View) card.button.getParent()).setAlpha(productId == null || busy ? 1f : 0.6f);
     }
+  }
+
+  /** The scale factor of the current layout; 1 at a 150 dp card. */
+  float scale() {
+    return scale;
   }
 
   @Override
   protected void onSizeChanged(int w, int h, int oldw, int oldh) {
     super.onSizeChanged(w, h, oldw, oldh);
-    columns = w >= h ? ShopCatalog.PRODUCTS.size() : 2;
-    // Card sizes depend on the height too. Rebuilding during layout must wait for this pass.
-    post(this::buildGrid);
+    // Sizes depend on both dimensions. Rebuilding during layout must wait for this pass.
+    post(this::layoutShop);
   }
 
-  private void buildGrid() {
-    grid.removeAllViews();
-    cards.clear();
+  /** Sizes the cards for the current screen, derives the scale and rebuilds every part with it. */
+  private void layoutShop() {
     int width = getWidth();
-    boolean wide = columns > 2;
-    int spacing = dp(wide ? 12 : 16);
-    int sidePadding = wide ? (int) (width * 0.10f) : dp(28);
-    grid.setPadding(sidePadding, grid.getPaddingTop(), sidePadding, grid.getPaddingBottom());
-    int cardWidth = (width - sidePadding * 2 - spacing * (columns - 1)) / columns;
-    int cardHeight = (int) (cardWidth / CARD_ASPECT);
-    if (wide) {
-      // One row in landscape: fit it between the bar and the footnote, centered. On a very
-      // short screen keep the cards readable and let the row scroll clear of the footnote.
-      int available = getHeight() - (topInset + dp(66) + dp(8)) - footnoteClearance();
-      if (cardHeight > available) {
-        cardHeight = Math.max(available, dp(MIN_CARD_HEIGHT_DP));
-        cardWidth = (int) (cardHeight * CARD_ASPECT);
-        sidePadding = (width - cardWidth * columns - spacing * (columns - 1)) / 2;
-        grid.setPadding(sidePadding, grid.getPaddingTop(), sidePadding, grid.getPaddingBottom());
-      }
+    int height = getHeight();
+    if (width == 0 || height == 0) {
+      return;
     }
-    LinearLayout row = null;
+    boolean landscape = width >= height;
+    int usableWidth = width - insetLeft - insetRight;
+    float cardWidth;
+    float maxCardWidth;
+    if (landscape) {
+      float cardHeight = height * 0.47f;
+      cardWidth = cardHeight * CARD_ASPECT;
+      // Row of four with gaps of 12% of a card: at most 70% of the usable width.
+      maxCardWidth = usableWidth * 0.70f / (4 + 3 * 0.12f);
+      cardWidth = Math.min(cardWidth, maxCardWidth);
+    } else {
+      float side = Math.max(usableWidth * 0.07f, dp(16));
+      float gap = usableWidth * 0.04f;
+      maxCardWidth = (usableWidth - side * 2 - gap) / 2;
+      cardWidth = maxCardWidth;
+    }
+    scale = Math.max(0.75f, Math.min(1.6f, cardWidth / dp(REFERENCE_CARD_WIDTH_DP)));
+    // The top bar and footnote follow the same factor, held to a narrower range.
+    float barScale = Math.max(0.85f, Math.min(1.3f, scale));
+
+    buildTopBar(barScale);
+    buildFootnote(barScale);
+    int barBottom = insetTop + Math.round(px(66, barScale));
+    footnote.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+    int footnoteTop =
+        height - insetBottom - Math.round(px(8, barScale)) - footnote.getMeasuredHeight();
+    float top = barBottom + px(8, barScale);
+    float available = footnoteTop - px(8, barScale) - top;
+
+    int columns = landscape ? ShopCatalog.PRODUCTS.size() : 2;
+    int rows = (ShopCatalog.PRODUCTS.size() + columns - 1) / columns;
+    float gapRatio = landscape ? 0.12f : 0.10f;
+    float cardHeight = cardWidth / CARD_ASPECT;
+    float gridHeight = rows * cardHeight + (rows - 1) * cardWidth * gapRatio;
+    if (gridHeight > available) {
+      // Shrink to fit the height, but keep the cards readable; below that the grid scrolls.
+      float fitHeight = (available - (rows - 1) * cardWidth * gapRatio) / rows;
+      cardHeight = Math.max(fitHeight, dp(MIN_CARD_HEIGHT_DP));
+      // Never wider than the width allows, even at the minimum height.
+      cardWidth = Math.min(cardHeight * CARD_ASPECT, maxCardWidth);
+      cardHeight = cardWidth / CARD_ASPECT;
+      scale = Math.max(0.75f, Math.min(1.6f, cardWidth / dp(REFERENCE_CARD_WIDTH_DP)));
+    }
+    float gap = cardWidth * gapRatio;
+    gridHeight = rows * cardHeight + (rows - 1) * gap;
+    float gridWidth = columns * cardWidth + (columns - 1) * gap;
+    float left = insetLeft + (usableWidth - gridWidth) / 2;
+    float gridTop = top + Math.max(0, (available - gridHeight) / 2);
+
+    content.removeAllViews();
+    cards.clear();
     for (int i = 0; i < ShopCatalog.PRODUCTS.size(); i++) {
-      if (i % columns == 0) {
-        row = new LinearLayout(getContext());
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, cardHeight);
-        if (i > 0) {
-          rowParams.topMargin = spacing;
-        }
-        grid.addView(row, rowParams);
-      }
-      LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(cardWidth, cardHeight);
-      if (i % columns != 0) {
-        cardParams.setMarginStart(spacing);
-      }
-      row.addView(productCard(ShopCatalog.PRODUCTS.get(i)), cardParams);
+      FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+          Math.round(cardWidth), Math.round(cardHeight));
+      params.leftMargin = Math.round(left + (i % columns) * (cardWidth + gap));
+      params.topMargin = Math.round(gridTop + (i / columns) * (cardHeight + gap));
+      content.addView(productCard(ShopCatalog.PRODUCTS.get(i)), params);
     }
-    updateGridPadding();
+    // Scroll range: the grid plus the space under it down to the footnote's top edge.
+    content.setMinimumHeight(Math.round(gridTop + gridHeight + (height - footnoteTop)
+        + px(8, barScale)));
     setBusy(busyProductId);
   }
 
-  private void updateGridPadding() {
-    // Content scrolls under the bar; start it just below the bar and stop above the footnote.
-    int barHeight = topInset + dp(66);
-    grid.setPadding(grid.getPaddingLeft(), barHeight + dp(8), grid.getPaddingRight(),
-        footnoteClearance());
+  private void buildTopBar(float barScale) {
+    if (topBar != null) {
+      removeView(topBar);
+    }
+    LinearLayout bar = new LinearLayout(getContext());
+    bar.setOrientation(LinearLayout.HORIZONTAL);
+    bar.setGravity(Gravity.CENTER_VERTICAL);
+    GradientDrawable background = new GradientDrawable();
+    background.setColor(BAR_COLOR);
+    float radius = px(28, barScale);
+    background.setCornerRadii(new float[] {0, 0, 0, 0, radius, radius, radius, radius});
+    bar.setBackground(background);
+    bar.setElevation(dp(6));
+    bar.setPadding(insetLeft + Math.round(px(16, barScale)),
+        insetTop + Math.round(px(10, barScale)),
+        insetRight + Math.round(px(12, barScale)), Math.round(px(10, barScale)));
+
+    ImageView wordmark = new ImageView(getContext());
+    wordmark.setImageResource(R.drawable.shop_stash_wordmark);
+    // The wordmark takes the space the counts leave, up to its full size.
+    wordmark.setScaleType(ImageView.ScaleType.FIT_START);
+    wordmark.setContentDescription(getContext().getString(R.string.shop_brand));
+    LinearLayout.LayoutParams wordmarkParams = new LinearLayout.LayoutParams(
+        0, Math.round(px(28, barScale)), 1f);
+    wordmarkParams.setMarginEnd(Math.round(px(8, barScale)));
+    bar.addView(wordmark, wordmarkParams);
+    addResourceChip(bar, R.drawable.shop_icon_gem, inventory.gems(), R.string.shop_gems, barScale);
+    addResourceChip(bar, R.drawable.shop_icon_coin, inventory.boosters(), R.string.shop_boosters,
+        barScale);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, insetTop + Math.round(px(66, barScale)));
+    // Above the scrolling cards, below the footnote.
+    addView(bar, indexOfChild(scroll) + 1,
+        new FrameLayout.LayoutParams(params.width, params.height, Gravity.TOP));
+    topBar = bar;
   }
 
-  /** Space the footnote takes at the bottom, with a gap above it; an estimate until measured. */
-  private int footnoteClearance() {
-    int height = footnote.getHeight() > 0 ? footnote.getHeight() : dp(26);
-    return height + ((LayoutParams) footnote.getLayoutParams()).bottomMargin + dp(8);
+  private void addResourceChip(LinearLayout bar, int iconRes, int value, int labelRes,
+      float barScale) {
+    if (value <= 0) {
+      return;
+    }
+    LinearLayout chip = new LinearLayout(getContext());
+    chip.setOrientation(LinearLayout.HORIZONTAL);
+    chip.setGravity(Gravity.CENTER_VERTICAL);
+    GradientDrawable background = new GradientDrawable();
+    background.setColor(CHIP_COLOR);
+    background.setCornerRadius(px(12, barScale));
+    background.setStroke(dp(2), Color.BLACK);
+    chip.setBackground(background);
+    chip.setPadding(Math.round(px(10, barScale)), 0, Math.round(px(12, barScale)), 0);
+    chip.setContentDescription(getContext().getString(labelRes) + " " + value);
+    ImageView icon = new ImageView(getContext());
+    icon.setImageResource(iconRes);
+    int iconSize = Math.round(px(22, barScale));
+    chip.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
+    TextView text = label(ShopCatalog.formatCount(value), Color.WHITE, 15, barScale);
+    LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    textParams.setMarginStart(Math.round(px(6, barScale)));
+    chip.addView(text, textParams);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(px(46, barScale)));
+    params.setMarginStart(Math.round(px(8, barScale)));
+    bar.addView(chip, params);
+  }
+
+  private void buildFootnote(float barScale) {
+    if (footnote != null) {
+      removeView(footnote);
+    }
+    footnote = label(getContext().getString(R.string.shop_sdk_version, StashNative.getVersion()),
+        0xFFEDE3FF, 11, barScale);
+    int horizontal = Math.round(px(12, barScale));
+    int vertical = Math.round(px(5, barScale));
+    footnote.setPadding(horizontal, vertical, horizontal, vertical);
+    GradientDrawable pill = new GradientDrawable();
+    pill.setColor(0xCC1F1B2E);
+    pill.setCornerRadius(px(20, barScale));
+    pill.setStroke(Math.max(1, dp(1.5f)), Color.BLACK);
+    footnote.setBackground(pill);
+    FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+    params.bottomMargin = insetBottom + Math.round(px(8, barScale));
+    addView(footnote, params);
   }
 
   private View productCard(ShopCatalog.Product product) {
@@ -249,17 +299,17 @@ final class ShopView extends FrameLayout {
     LinearLayout card = new LinearLayout(context);
     card.setOrientation(LinearLayout.VERTICAL);
     card.setBackgroundResource(product.cardRes);
-    card.setPadding(dp(14), dp(18), dp(14), dp(16));
+    card.setPadding(Math.round(px(14, scale)), Math.round(px(18, scale)),
+        Math.round(px(14, scale)), Math.round(px(16, scale)));
 
-    TextView name = new TextView(context);
-    name.setText(product.name);
-    name.setTextColor(Color.WHITE);
-    name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-    name.setTypeface(Typeface.DEFAULT_BOLD);
-    name.setShadowLayer(dp(2), 0, dp(1), 0x88000000);
+    TextView name = label(product.name, Color.WHITE, 15, scale);
+    name.setShadowLayer(px(2, scale), 0, px(1, scale), 0x88000000);
     name.setGravity(Gravity.CENTER);
-    name.setSingleLine(true);
-    name.setEllipsize(TextUtils.TruncateAt.END);
+    name.setMaxLines(1);
+    // Long names shrink to fit the card instead of being cut off.
+    TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(name,
+        Math.max(1, Math.round(px(9, scale))), Math.round(px(15, scale)), 1,
+        TypedValue.COMPLEX_UNIT_PX);
     card.addView(name, weighted(20));
 
     FrameLayout slot = new FrameLayout(context);
@@ -270,33 +320,27 @@ final class ShopView extends FrameLayout {
     ImageView icon = new ImageView(context);
     icon.setImageResource(product.iconRes);
     icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-    icon.setPadding(dp(14), dp(14), dp(14), dp(14));
+    int iconPadding = Math.round(px(14, scale));
+    icon.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
     slot.addView(icon, matchParent());
     LinearLayout.LayoutParams slotParams = weighted(48);
-    slotParams.topMargin = dp(6);
+    slotParams.topMargin = Math.round(px(6, scale));
     card.addView(slot, slotParams);
 
-    TextView subhead = new TextView(context);
-    subhead.setText(product.subhead);
-    subhead.setTextColor(0xFF6E5230);
-    subhead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-    subhead.setTypeface(Typeface.DEFAULT_BOLD);
+    TextView subhead = label(product.subhead, 0xFF6E5230, 11, scale);
     subhead.setGravity(Gravity.CENTER);
     subhead.setSingleLine(true);
     card.addView(subhead, weighted(12));
 
     FrameLayout button = new FrameLayout(context);
     button.setBackgroundResource(R.drawable.shop_button_yellow);
-    TextView price = new TextView(context);
-    price.setText(product.priceLabel());
-    price.setTextColor(0xFF7A4B00);
-    price.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-    price.setTypeface(Typeface.DEFAULT_BOLD);
+    TextView price = label(product.priceLabel(), 0xFF7A4B00, 16, scale);
     price.setGravity(Gravity.CENTER);
     button.addView(price, matchParent());
     ProgressBar spinner = new ProgressBar(context);
     spinner.setVisibility(GONE);
-    button.addView(spinner, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+    int spinnerSize = Math.round(px(22, scale));
+    button.addView(spinner, new FrameLayout.LayoutParams(spinnerSize, spinnerSize, Gravity.CENTER));
     button.setContentDescription(product.name + ", " + product.priceLabel());
     button.setOnClickListener(v -> {
       if (busyProductId == null) {
@@ -304,52 +348,22 @@ final class ShopView extends FrameLayout {
       }
     });
     LinearLayout.LayoutParams buttonParams = weighted(24);
-    buttonParams.topMargin = dp(2);
+    buttonParams.topMargin = Math.round(px(2, scale));
     card.addView(button, buttonParams);
 
     cards.add(new CardViews(product, button, price, spinner));
     return card;
   }
 
-  private LinearLayout resourceChip(int iconRes, TextView value, int labelRes) {
-    LinearLayout chip = new LinearLayout(getContext());
-    chip.setOrientation(LinearLayout.HORIZONTAL);
-    chip.setGravity(Gravity.CENTER_VERTICAL);
-    chip.setBackground(chipBackground());
-    chip.setPadding(dp(10), 0, dp(12), 0);
-    chip.setContentDescription(getContext().getString(labelRes));
-    ImageView icon = new ImageView(getContext());
-    icon.setImageResource(iconRes);
-    chip.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
-    value.setTextColor(Color.WHITE);
-    value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-    value.setTypeface(Typeface.DEFAULT_BOLD);
-    LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    valueParams.setMarginStart(dp(6));
-    chip.addView(value, valueParams);
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
-    params.setMarginEnd(dp(8));
-    chip.setLayoutParams(params);
-    return chip;
-  }
-
-  private View iconChip(ImageView icon, OnClickListener onClick) {
-    FrameLayout chip = new FrameLayout(getContext());
-    chip.setBackground(chipBackground());
-    chip.addView(icon, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
-    chip.setOnClickListener(onClick);
-    chip.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
-    return chip;
-  }
-
-  private GradientDrawable chipBackground() {
-    GradientDrawable background = new GradientDrawable();
-    background.setColor(CHIP_COLOR);
-    background.setCornerRadius(dp(12));
-    background.setStroke(dp(2), Color.BLACK);
-    return background;
+  /** Bold text sized in scaled dp, so the shop scales with the screen, not the font setting. */
+  private TextView label(String value, int color, float sizeDp, float factor) {
+    TextView text = new TextView(getContext());
+    text.setText(value);
+    text.setTextColor(color);
+    text.setTypeface(Typeface.DEFAULT_BOLD);
+    text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(sizeDp, factor));
+    text.setIncludeFontPadding(false);
+    return text;
   }
 
   private static LinearLayout.LayoutParams weighted(float weight) {
@@ -361,8 +375,13 @@ final class ShopView extends FrameLayout {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
   }
 
+  /** {@code value} dp times {@code factor}, in pixels. */
+  private float px(float value, float factor) {
+    return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value * factor,
+        getResources().getDisplayMetrics());
+  }
+
   private int dp(float value) {
-    return Math.round(TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    return Math.round(px(value, 1f));
   }
 }
