@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses [Semantic Versioning](https://semver.org/).
 
+## [3.1.0] - 2026-12-07
+
+Stash Native 3.1 changes what the QR scanner passes to your app: the scan callback now receives only the linking code from a webshop QR code, not the scanned text. If your app extracts the code from the scanned URL itself, use the callback's value as the code directly.
+
+### Highlights
+
+- The scanner reads webshop linking QR codes, either the shop's linking page URL or the game's deep link, and passes only their `code` value to `stashNativeDidScanQRCode(_:)` and `onQrCodeScanned(content)`. Other QR codes no longer fire the callback: the scanner stays open and shows "Not valid linking code", which you can translate with the new `invalidCodeText` field of the scanner config.
+- iPhone Duo: the scanner's camera preview is upright on the unfolded display, and the scanner's close button and callout span the full width, over the status bar sidebar.
+
 ## [3.0.0] - 2026-11-17
 
 Stash Native 3.0 is a new major release with a redesigned API, so existing integrations need code changes. One `StashNative` entry point replaces `StashNativeCard` on iOS and Android, and a single delegate or listener receives every event.
