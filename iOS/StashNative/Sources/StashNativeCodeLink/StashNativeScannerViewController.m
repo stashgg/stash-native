@@ -184,6 +184,9 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     UIEdgeInsets safe = self.view.safeAreaInsets;
+    // In portrait the only side inset is the iPhone Duo's status bar sidebar. The scanner already covers it,
+    // so the close button and the callout span it too. In landscape the side insets are the camera housing.
+    if (UIInterfaceOrientationIsPortrait([self hostInterfaceOrientation])) safe.left = safe.right = 0;
     CGFloat left = MAX(16, safe.left + 16), right = MAX(16, safe.right + 16);
     CGFloat width = MAX(0, bounds.size.width - left - right);
     CGFloat top = MAX(24, safe.top + 12);
@@ -216,9 +219,7 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
         CGRectGetMidY(self.scanFrame) - status.height / 2, statusWidth, status.height);
     [self updateCameraGeometry];
 }
-- (void)updateCameraGeometry {
-    if (!self.captureReady || self.disposed) return;
-    AVCaptureConnection *connection = self.previewLayer.connection;
+- (UIInterfaceOrientation)hostInterfaceOrientation {
     UIWindowScene *scene = self.view.window.windowScene;
     UIInterfaceOrientation orientation = scene.interfaceOrientation;
 #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
@@ -231,6 +232,12 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
         orientation = self.view.window.rootViewController.interfaceOrientation;
 #pragma clang diagnostic pop
     }
+    return orientation;
+}
+- (void)updateCameraGeometry {
+    if (!self.captureReady || self.disposed) return;
+    AVCaptureConnection *connection = self.previewLayer.connection;
+    UIInterfaceOrientation orientation = [self hostInterfaceOrientation];
     if (orientation != UIInterfaceOrientationUnknown && connection.isVideoOrientationSupported &&
         connection.videoOrientation != (AVCaptureVideoOrientation)orientation)
         connection.videoOrientation = (AVCaptureVideoOrientation)orientation;
