@@ -29,6 +29,9 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
 }
 @property (nonatomic, strong) AVCaptureSession *capture;
 @property (nonatomic, strong) AVCaptureMetadataOutput *metadata;
+@property (nonatomic, strong) AVCaptureDevice *camera;
+// AVCaptureDeviceRotationCoordinator on iOS 17 and later; typed loosely for the iOS 15 deployment target.
+@property (nonatomic, strong) id rotationCoordinator;
 @property (nonatomic, strong) StashScannerPreview *preview;
 @property (nonatomic, strong) UILabel *heading;
 @property (nonatomic, strong) UIButton *closeButton;
@@ -294,14 +297,57 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
 - (void)updateCameraGeometry {
     if (!self.captureReady || self.disposed) return;
     AVCaptureConnection *connection = self.previewLayer.connection;
+    BOOL rotated = NO;
+    if (@available(iOS 17.0, *)) {
+        // The coordinator knows how the camera is mounted relative to the display. The interface orientation
+        // does not: the unfolded iPhone Duo's inner display is not mounted in the phone's portrait frame, so an
+        // angle derived from it turns the preview by 90 degrees there.
+        AVCaptureDeviceRotationCoordinator *coordinator = self.rotationCoordinator;
+        if (coordinator && connection) {
+            CGFloat angle = coordinator.videoRotationAngleForHorizonLevelPreview;
+            if ([connection isVideoRotationAngleSupported:angle] && connection.videoRotationAngle != angle)
+                connection.videoRotationAngle = angle;
+            rotated = YES;
+        }
+    }
     UIInterfaceOrientation orientation = [self hostInterfaceOrientation];
-    if (orientation != UIInterfaceOrientationUnknown && connection.isVideoOrientationSupported &&
+    if (!rotated && orientation != UIInterfaceOrientationUnknown && connection.isVideoOrientationSupported &&
         connection.videoOrientation != (AVCaptureVideoOrientation)orientation)
         connection.videoOrientation = (AVCaptureVideoOrientation)orientation;
     CGRect region = [self.previewLayer metadataOutputRectOfInterestForRect:self.scanFrame];
     region = CGRectIntersection(region, CGRectMake(0, 0, 1, 1));
     if (CGRectIsNull(region) || CGRectIsEmpty(region)) return;
     dispatch_async(_cameraQueue, ^{ self.metadata.rectOfInterest = region; });
+}
+static void *StashScannerRotationContext = &StashScannerRotationContext;
+- (void)startRotationCoordinator {
+    if (@available(iOS 17.0, *)) {
+        if (self.rotationCoordinator || !self.camera || self.disposed) return;
+        AVCaptureDeviceRotationCoordinator *coordinator =
+            [[AVCaptureDeviceRotationCoordinator alloc] initWithDevice:self.camera previewLayer:self.previewLayer];
+        self.rotationCoordinator = coordinator;
+        [coordinator addObserver:self forKeyPath:@"videoRotationAngleForHorizonLevelPreview" options:0
+            context:StashScannerRotationContext];
+#if !__has_feature(objc_arc)
+        [coordinator release];
+#endif
+    }
+}
+- (void)stopRotationCoordinator {
+    if (!self.rotationCoordinator) return;
+    [self.rotationCoordinator removeObserver:self forKeyPath:@"videoRotationAngleForHorizonLevelPreview"
+        context:StashScannerRotationContext];
+    self.rotationCoordinator = nil;
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change
+    context:(void *)context {
+    if (context != StashScannerRotationContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    // Rotation, folding and unfolding change the angle; apply it on the main thread with the layout.
+    if (NSThread.isMainThread) [self updateCameraGeometry];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self updateCameraGeometry]; });
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -386,6 +432,8 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
             if (self.disposed || ![self.scannerHost scannerSessionIsActive]) return;
             self.captureReady = ready;
             if (ready) {
+                self.camera = device;
+                [self startRotationCoordinator];
                 [self.view setNeedsLayout];
                 [self.view layoutIfNeeded];
                 [self requestCamera];
@@ -584,6 +632,7 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     if (self.disposed) return;
     self.disposed = YES;
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self stopRotationCoordinator];
     [self stopScanning];
     dispatch_async(_cameraQueue, ^{
         [self.capture stopRunning];
@@ -594,8 +643,9 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
 }
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self stopRotationCoordinator];
 #if !__has_feature(objc_arc)
-    [_capture release]; [_metadata release]; [_preview release]; [_heading release]; [_closeButton release];
+    [_capture release]; [_metadata release]; [_camera release]; [_preview release]; [_heading release]; [_closeButton release];
     [_callout release]; [_frameLayer release]; [_shadeLayer release]; [_status release];
     [_statusTitle release]; [_statusMessage release]; [_settingsButton release]; [_spinner release];
     [_confirmation release]; [_invalid release]; [_invalidLabel release]; [_invalidContent release];
