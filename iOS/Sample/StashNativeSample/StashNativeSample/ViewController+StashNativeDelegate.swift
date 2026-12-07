@@ -29,17 +29,22 @@ extension ViewController: StashNativeDelegate {
             label = "Payment Success"
         }
         DispatchQueue.main.async {
-            self.addCallbackChip(label)
+            if !self.finishShopPurchase(success: true) {
+                self.addCallbackChip(label)
+            }
         }
     }
 
     func stashNativeDidFailPayment() {
         DispatchQueue.main.async {
-            self.addCallbackChip("Payment Failure")
+            if !self.finishShopPurchase(success: false) {
+                self.addCallbackChip("Payment Failure")
+            }
         }
     }
 
     func stashNativeDidDismissCard() {
+        DispatchQueue.main.async { self.shopPending = nil }
         recordDismissal("Card Dismissed")
     }
 
@@ -62,7 +67,9 @@ extension ViewController: StashNativeDelegate {
 
     func stashNativeDidEncounterNetworkError() {
         DispatchQueue.main.async {
-            self.addCallbackChip("Network Error")
+            if !self.finishShopPurchase(success: false, message: "Network error reaching the checkout page.") {
+                self.addCallbackChip("Network Error")
+            }
         }
     }
 
@@ -73,6 +80,7 @@ extension ViewController: StashNativeDelegate {
     }
 
     func stashNativeDidDismissBrowser() {
+        DispatchQueue.main.async { self.shopPending = nil }
         recordDismissal("Browser Dismissed")
     }
 

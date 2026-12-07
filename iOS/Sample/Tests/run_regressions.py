@@ -52,7 +52,7 @@ def main():
     # Credential selection, the open actions and the request run verbatim; only the transport,
     # the signer and the SDK/UIKit surface are fixtures.
     request_methods = "\n".join([
-        members(actions, ["cancelGenerateRequest", "performGenerateUrl", "openCardTapped",
+        members(actions, ["cancelGenerateRequest", "performGenerateUrl", "performGenerate", "openCardTapped",
                           "openBrowserTapped", "openScannerTapped"]),
         members(instances, ["selectedApiKey", "activeEntry", "activeApiKey", "activeAppId",
                             "isActiveKeyProduction", "activePayload"]),
@@ -60,7 +60,7 @@ def main():
     request_methods = request_methods.replace("URLSession.shared", "ProbeSession.shared")
     request = (tests / "RequestLifetime.swift.template").read_text().replace(
         "// INSERT_PROPERTIES", members(controller, [
-            "generateRequest", "generateRequestId", "apiKeys", "selectedApiKeyId"]))
+            "generateRequest", "generateRequestId", "onGenerateCancel", "apiKeys", "selectedApiKeyId"]))
     request = request.replace("// INSERT_METHODS", request_methods)
     request = request.replace("// INSERT_LIFECYCLE", "\n".join([
         re.search(r"^    override func viewWillDisappear\b.*?^    }", controller,

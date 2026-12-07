@@ -30,3 +30,9 @@ With JDK 17 installed and `ANDROID_HOME` pointing to the Android SDK, run from `
 {: .platform-android }
 
 This builds the sample and installs it on the connected device or emulator. You can also open `Android/` in Android Studio and run the `sample` configuration.
+
+## Shop tab
+
+Besides the test screens, both samples have a **Shop** tab: a mock game store with four products. Tapping a price creates a checkout link with the selected instance (the bundled test instance unless you pick another on the **Instances** tab) and opens it in the checkout card, in portrait even when the shop is locked to landscape. The gear button switches to browser checkout or to the `test_link` account for trying account linking, and the phone button locks the shop to portrait or landscape. A successful purchase adds its items to a local inventory shown in the top bar.
+
+The sample signs the checkout link request inside the app so it works on its own. In a game, your backend creates the link.

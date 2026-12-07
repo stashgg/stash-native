@@ -38,12 +38,16 @@ enum StashSampleDeepLink {
         // The SDK reports no result for these; the game handles the deep link itself.
         if urlString.contains("stash-pay/success") {
             StashNative.sharedInstance().dismissSafariViewController()
-            ViewController.postCallbackChip("Deeplink · Payment Success")
+            if !ViewController.handleShopDeepLink(success: true) {
+                ViewController.postCallbackChip("Deeplink · Payment Success")
+            }
             return true
         }
         if urlString.contains("stash-pay/failure") {
             StashNative.sharedInstance().dismissSafariViewController()
-            ViewController.postCallbackChip("Deeplink · Payment Failure")
+            if !ViewController.handleShopDeepLink(success: false) {
+                ViewController.postCallbackChip("Deeplink · Payment Failure")
+            }
             return true
         }
         if urlString.contains("stash-pay/cancel") {

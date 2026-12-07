@@ -22,6 +22,12 @@ extension ViewController {
     /// Every SDK callback (and deeplink outcome) surfaces the same way: a timestamped row on the
     /// top chip stack. Auto-expires after chipLifetime; tap to dismiss.
     func addCallbackChip(_ text: String) {
+        // The Shop reports results in its own modals; chips belong to the test screens.
+        guard currentTab != .shop else { return }
+        insertCallbackChip(text)
+    }
+
+    private func insertCallbackChip(_ text: String) {
         let row = UIView()
         row.backgroundColor = .systemBlue
         row.layer.cornerRadius = 12
