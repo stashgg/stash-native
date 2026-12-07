@@ -470,6 +470,9 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
     if (title == R.string.code_link_connected) {
       return com.stash.stashnative.codelink.R.string.stash_scanner_connected;
     }
+    if (title == R.string.code_link_invalid_code) {
+      return com.stash.stashnative.codelink.R.string.stash_scanner_invalid_code;
+    }
     return 0;
   }
 

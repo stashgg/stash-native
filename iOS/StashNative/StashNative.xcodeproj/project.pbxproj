@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5CA11E80000000000000B001 /* StashNativeScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 5CA11E80000000000000A001 /* StashNativeScannerViewController.m */; };
+		9035A2B37EC0E539B4D78D63 /* StashNativeLinkingCode.m in Sources */ = {isa = PBXBuildFile; fileRef = AC9187CB0BF3145A1F6C14F7 /* StashNativeLinkingCode.m */; };
 		5CA11E80000000000000B002 /* StashNativeCodeLink.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CA11E80000000000000A003 /* StashNativeCodeLink.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		5CA11E80000000000000B003 /* StashNativeScannerSupport.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CA11E80000000000000A004 /* StashNativeScannerSupport.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		5CA11E80000000000000B004 /* StashNative.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = STN00F /* StashNative.framework */; };
@@ -93,6 +94,8 @@
 /* Begin PBXFileReference section */
 		5CA11E80000000000000A001 /* StashNativeScannerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = StashNativeScannerViewController.m; sourceTree = "<group>"; };
 		5CA11E80000000000000A002 /* StashNativeScannerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = StashNativeScannerViewController.h; sourceTree = "<group>"; };
+		AC9187CB0BF3145A1F6C14F7 /* StashNativeLinkingCode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = StashNativeLinkingCode.m; sourceTree = "<group>"; };
+		BA792E532254CBE0D8C06C11 /* StashNativeLinkingCode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = StashNativeLinkingCode.h; sourceTree = "<group>"; };
 		5CA11E80000000000000A003 /* StashNativeCodeLink.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = StashNativeCodeLink.h; sourceTree = "<group>"; };
 		5CA11E80000000000000A004 /* StashNativeScannerSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = StashNativeScannerSupport.h; sourceTree = "<group>"; };
 		5CA11E80000000000000A005 /* StashNativeCodeLink.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = StashNativeCodeLink.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -258,6 +261,8 @@
 			isa = PBXGroup;
 			children = (
 				5CA11E80000000000000C002 /* include */,
+				BA792E532254CBE0D8C06C11 /* StashNativeLinkingCode.h */,
+				AC9187CB0BF3145A1F6C14F7 /* StashNativeLinkingCode.m */,
 				5CA11E80000000000000A002 /* StashNativeScannerViewController.h */,
 				5CA11E80000000000000A001 /* StashNativeScannerViewController.m */,
 			);
@@ -603,6 +608,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9035A2B37EC0E539B4D78D63 /* StashNativeLinkingCode.m in Sources */,
 				5CA11E80000000000000B001 /* StashNativeScannerViewController.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

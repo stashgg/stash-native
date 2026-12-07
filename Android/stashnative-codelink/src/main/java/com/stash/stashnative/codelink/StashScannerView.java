@@ -16,6 +16,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -34,6 +36,7 @@ import com.stash.stashnative.StashScannerOptions;
 /** Camera chrome inside the shared card; all controls avoid its bottom system inset. */
 @SuppressLint("ViewConstructor") // Created by the card; never inflated from XML.
 final class StashScannerView extends FrameLayout {
+  private static final int INVALID_HOLD_MILLIS = 2500;
   final PreviewView preview;
   private final StashScannerOptions options;
   private final Guide guide;
@@ -44,6 +47,11 @@ final class StashScannerView extends FrameLayout {
   private final TextView statusText;
   private final ProgressBar spinner;
   private final Button settings;
+  private final LinearLayout invalid;
+  private final TextView invalidText;
+  private final Handler main = new Handler(Looper.getMainLooper());
+  private final Runnable hideInvalid = this::hideInvalidCode;
+  private String invalidContent;
   private final RectF scanFrame = new RectF();
   private LinearLayout confirmation;
   private ImageView frozenPreview;
@@ -116,6 +124,19 @@ final class StashScannerView extends FrameLayout {
     settings.setVisibility(GONE);
     status.addView(settings, new LinearLayout.LayoutParams(-2, -2));
     addView(status);
+    invalid = new LinearLayout(context);
+    invalid.setGravity(Gravity.CENTER_VERTICAL);
+    invalid.setPadding(dp(12), dp(8), dp(16), dp(8));
+    invalid.setBackground(rounded(0xee1c1c1e, 20));
+    invalid.addView(new Symbol(context, Symbol.WARNING),
+        new LinearLayout.LayoutParams(dp(24), dp(24)));
+    invalidText = label(R.string.stash_scanner_invalid_code, 15, true);
+    setCustomText(invalidText, options.invalidCodeText);
+    LinearLayout.LayoutParams invalidTextParams = new LinearLayout.LayoutParams(-2, -2);
+    invalidTextParams.setMarginStart(dp(8));
+    invalid.addView(invalidText, invalidTextParams);
+    invalid.setVisibility(GONE);
+    addView(invalid);
   }
 
   RectF scanFrame() {
@@ -146,12 +167,66 @@ final class StashScannerView extends FrameLayout {
     requestLayout();
   }
 
+  /**
+   * Says the QR code in the frame is not a webshop linking code, until no such code has been read
+   * for a while. Feedback and the announcement run once per code, not on every frame that reads it.
+   */
+  void showInvalidCode(String content) {
+    main.removeCallbacks(hideInvalid);
+    main.postDelayed(hideInvalid, invalidHoldMillis());
+    if (invalid.getVisibility() == VISIBLE && content.equals(invalidContent)) {
+      return;
+    }
+    invalidContent = content;
+    invalid.animate().cancel();
+    invalid.setVisibility(VISIBLE);
+    invalid.setAlpha(1);
+    if (animationsEnabled()) {
+      invalid.setAlpha(0);
+      invalid.animate().alpha(1).setDuration(150).start();
+    }
+    performHapticFeedback(Build.VERSION.SDK_INT >= 30
+        ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS);
+    announceForAccessibility(invalidText.getText());
+  }
+
+  private void hideInvalidCode() {
+    invalidContent = null;
+    if (invalid.getVisibility() != VISIBLE) {
+      return;
+    }
+    if (animationsEnabled()) {
+      invalid.animate().alpha(0).setDuration(200)
+          .withEndAction(() -> invalid.setVisibility(GONE)).start();
+    } else {
+      invalid.setVisibility(GONE);
+    }
+  }
+
+  private void clearInvalidCode() {
+    main.removeCallbacks(hideInvalid);
+    invalid.animate().cancel();
+    invalid.setVisibility(GONE);
+    invalidContent = null;
+  }
+
+  private long invalidHoldMillis() {
+    AccessibilityManager accessibility =
+        (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+    if (Build.VERSION.SDK_INT >= 29 && accessibility != null) {
+      return accessibility.getRecommendedTimeoutMillis(INVALID_HOLD_MILLIS,
+          AccessibilityManager.FLAG_CONTENT_ICONS | AccessibilityManager.FLAG_CONTENT_TEXT);
+    }
+    return INVALID_HOLD_MILLIS;
+  }
+
   void cameraReady() {
     status.setVisibility(GONE);
     guide.setVisibility(VISIBLE);
   }
 
   long showConnected() {
+    clearInvalidCode();
     frozenImage = preview.getBitmap();
     if (frozenImage != null) {
       frozenPreview = new ImageView(getContext());
@@ -206,6 +281,7 @@ final class StashScannerView extends FrameLayout {
 
   void dispose() {
     geometryListener = null;
+    clearInvalidCode();
     if (confirmation != null) {
       confirmation.animate().cancel();
       for (int index = 0; index < confirmation.getChildCount(); index++) {
@@ -238,6 +314,8 @@ final class StashScannerView extends FrameLayout {
         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
     status.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width - dp(48)), MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+    invalid.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width - dp(64)), MeasureSpec.AT_MOST),
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
   }
 
   @Override
@@ -261,6 +339,13 @@ final class StashScannerView extends FrameLayout {
         (width + side) / 2, start + Math.max(0, (end - start - side) / 2) + side);
     int statusTop = Math.round((start + end - status.getMeasuredHeight()) / 2);
     status.layout(dp(24), statusTop, width - dp(24), statusTop + status.getMeasuredHeight());
+    // Inside the bottom of the frame, clear of the QR code at its center.
+    int invalidWidth = invalid.getMeasuredWidth();
+    int invalidHeight = invalid.getMeasuredHeight();
+    int invalidLeft = Math.round(scanFrame.centerX() - invalidWidth / 2f);
+    int invalidTop = Math.round(
+        Math.max(scanFrame.top + dp(8), scanFrame.bottom - dp(16) - invalidHeight));
+    invalid.layout(invalidLeft, invalidTop, invalidLeft + invalidWidth, invalidTop + invalidHeight);
     guide.invalidate();
     if (geometryListener != null && (changed || !previousFrame.equals(scanFrame))) {
       geometryListener.run();
@@ -326,6 +411,7 @@ final class StashScannerView extends FrameLayout {
     static final int CLOSE = 0;
     static final int SCAN = 1;
     static final int CHECK = 2;
+    static final int WARNING = 3;
     private final int kind;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -340,13 +426,19 @@ final class StashScannerView extends FrameLayout {
     @Override protected void onDraw(Canvas canvas) {
       canvas.save();
       canvas.scale(getWidth() / 48f, getHeight() / 48f);
-      paint.setColor(Color.WHITE);
+      paint.setColor(kind == WARNING ? 0xffffd60a : Color.WHITE);
       paint.setStyle(Paint.Style.STROKE);
-      paint.setStrokeWidth(kind == CHECK ? 1.5f : 1.8f);
+      paint.setStrokeWidth(kind == CHECK ? 1.5f : kind == WARNING ? 3.6f : 1.8f);
       paint.setStrokeCap(Paint.Cap.ROUND);
       paint.setStrokeJoin(Paint.Join.ROUND);
       path.reset();
-      if (kind == CHECK) {
+      if (kind == WARNING) {
+        canvas.drawCircle(24, 24, 19, paint);
+        path.moveTo(24, 14);
+        path.lineTo(24, 27);
+        path.moveTo(24, 33.5f);
+        path.lineTo(24, 34);
+      } else if (kind == CHECK) {
         canvas.drawCircle(24, 24, 19, paint);
         path.moveTo(15, 24);
         path.lineTo(21, 30);

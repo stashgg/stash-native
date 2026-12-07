@@ -7,7 +7,7 @@ description: Scan Stash Webshop QR codes in the host application for account lin
 
 # QR Code Linking
 
-QR Code Linking lets users scan a Stash Webshop QR code in a native card over the host application. Results arrive through [callbacks](#callbacks) for your app to complete account linking.
+QR Code Linking lets users scan a Stash Webshop QR code in a native card over the host application. The scanner reads the linking code from the QR code and passes it to your app through [callbacks](#callbacks) to complete account linking.
 
 ![QR code scanners on iPhone and Android](../assets/images/codelink-devices-dark.png)
 
@@ -57,6 +57,17 @@ StashNative.getInstance().openScanner(activity, null);
 
 The scanner follows the host application's orientation and requests camera access when first opened. QR codes are decoded on the device; no images are saved.
 
+## Linking codes
+
+A Stash Webshop shows a QR code with the URL of its linking page, which opens your game's deep link with the linking code:
+
+```
+https://hub.example.com/verify-custom-login?redirect=game%3A%2F%2Flogin%3Fcode%3DAbC123%3D
+game://login?code=AbC123=
+```
+
+The scanner accepts either form and passes only the code, `AbC123=` here, to your app. It decodes the `redirect` URL and the `code` value and keeps `+` as a literal character. Any other content, including other web addresses, shows **Not valid linking code** in the scanner. The scanner stays open and keeps scanning, and no callback fires.
+
 ## Configuration
 
 To optionally customize the scanner text or hide its info callout, pass `StashNativeScannerConfig` (iOS) or `StashNative.ScannerConfig` (Android). Empty text values use the defaults.
@@ -68,6 +79,7 @@ To optionally customize the scanner text or hide its info callout, pass `StashNa
 | `calloutSubtitle` | Keep the QR code centered inside the frame. |
 | `cameraUnavailableText` | Camera unavailable |
 | `connectedText` | Connected |
+| `invalidCodeText` | Not valid linking code |
 | `showCallout` | `true` |
 
 ```swift
@@ -90,16 +102,16 @@ These events go to the shared receiver; see [Setting Callbacks](callbacks.md).
 
 | Callback (iOS / Android) | Fires when |
 |---|---|
-| `stashNativeDidScanQRCode(_:)`<br>`onQrCodeScanned(content)` | The scanner reads a QR code and closes |
+| `stashNativeDidScanQRCode(_:)`<br>`onQrCodeScanned(content)` | The scanner reads a [linking code](#linking-codes) and closes; `content` is the code |
 | `stashNativeDidDismissScanner()`<br>`onScannerDismissed()` | The scanner closes without a scan |
 | `stashNativeScannerDidEncounterError(_:)`<br>`onScannerError(error)` | The scanner cannot start or access the camera; see [Errors](#errors) |
 
-Use the scanned content to complete [account linking](https://docs.stash.gg/guides/stash-webshop/player-authentication/account-linking#integrate-account-linking) in your app:
+Use the linking code to complete [account linking](https://docs.stash.gg/guides/stash-webshop/player-authentication/account-linking#integrate-account-linking) in your app:
 
 ```swift
 extension StoreViewController: StashNativeDelegate {
     func stashNativeDidScanQRCode(_ content: String) {
-        // Use content to complete account linking.
+        // content is the linking code; use it to complete account linking.
     }
 }
 ```
@@ -108,7 +120,7 @@ extension StoreViewController: StashNativeDelegate {
 StashNative.getInstance().setListener(new StashNative.StashNativeListenerAdapter() {
     @Override
     public void onQrCodeScanned(String content) {
-        // Use content to complete account linking.
+        // content is the linking code; use it to complete account linking.
     }
 });
 ```

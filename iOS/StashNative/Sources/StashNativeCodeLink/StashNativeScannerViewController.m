@@ -1,5 +1,8 @@
 #import "StashNativeScannerViewController.h"
+#import "StashNativeLinkingCode.h"
 #import <AVFoundation/AVFoundation.h>
+
+static const NSTimeInterval StashScannerInvalidHold = 2.5;
 
 @interface StashScannerPreview : UIView
 @end
@@ -38,6 +41,10 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIVisualEffectView *confirmation;
+@property (nonatomic, strong) UIVisualEffectView *invalid;
+@property (nonatomic, strong) UILabel *invalidLabel;
+@property (nonatomic, copy) NSString *invalidContent;
+@property (nonatomic) NSUInteger invalidGeneration;
 @property (nonatomic) CGRect scanFrame;
 @property (nonatomic) BOOL visible;
 @property (nonatomic) BOOL disposed;
@@ -109,6 +116,7 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     [self.view addSubview:self.closeButton];
     if (!self.scannerHost.scannerConfig || self.scannerHost.scannerConfig.showCallout) [self installCallout];
     [self installStatus];
+    [self installInvalid];
 #if !__has_feature(objc_arc)
     [preview release];
 #endif
@@ -180,6 +188,42 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     [spinner release]; [status release];
 #endif
 }
+- (void)installInvalid {
+    UIVisualEffectView *invalid = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
+    self.invalid = invalid;
+    invalid.layer.cornerCurve = kCACornerCurveContinuous;
+    invalid.clipsToBounds = YES;
+    invalid.userInteractionEnabled = NO;
+    invalid.hidden = YES;
+    invalid.alpha = 0;
+    invalid.accessibilityIdentifier = @"stash-code-link-invalid";
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"exclamationmark.circle.fill"]];
+    icon.tintColor = UIColor.systemYellowColor;
+    icon.isAccessibilityElement = NO;
+    [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    NSString *text = self.scannerHost.scannerConfig.invalidCodeText;
+    self.invalidLabel = StashScannerLabel(text.length ? text : @"Not valid linking code", UIFontTextStyleSubheadline, 1);
+    self.invalidLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline]
+        scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]];
+    self.invalidLabel.accessibilityIdentifier = @"stash-code-link-invalid-title";
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, self.invalidLabel]];
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [invalid.contentView addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:invalid.contentView.leadingAnchor constant:12],
+        [row.trailingAnchor constraintEqualToAnchor:invalid.contentView.trailingAnchor constant:-16],
+        [row.topAnchor constraintEqualToAnchor:invalid.contentView.topAnchor constant:8],
+        [row.bottomAnchor constraintEqualToAnchor:invalid.contentView.bottomAnchor constant:-8]
+    ]];
+    [self.view addSubview:invalid];
+#if !__has_feature(objc_arc)
+    [invalid release]; [icon release]; [row release];
+#endif
+}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
@@ -217,6 +261,19 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
         withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
     self.status.frame = CGRectMake(CGRectGetMidX(self.scanFrame) - statusWidth / 2,
         CGRectGetMidY(self.scanFrame) - status.height / 2, statusWidth, status.height);
+    // Inside the bottom of the frame, clear of the QR code at its center.
+    CGFloat invalidWidth = MAX(0, width - 32);
+    CGSize invalid = [self.invalid.contentView systemLayoutSizeFittingSize:CGSizeMake(invalidWidth, 0)
+        withHorizontalFittingPriority:UILayoutPriorityFittingSizeLevel verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    if (invalid.width > invalidWidth) {
+        invalid = [self.invalid.contentView systemLayoutSizeFittingSize:CGSizeMake(invalidWidth, 0)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        invalid.width = invalidWidth;
+    }
+    self.invalid.bounds = CGRectMake(0, 0, invalid.width, invalid.height);
+    self.invalid.center = CGPointMake(CGRectGetMidX(self.scanFrame),
+        MAX(CGRectGetMinY(self.scanFrame) + 8, CGRectGetMaxY(self.scanFrame) - 16 - invalid.height) + invalid.height / 2);
+    self.invalid.layer.cornerRadius = MIN(20, invalid.height / 2);
     [self updateCameraGeometry];
 }
 - (UIInterfaceOrientation)hostInterfaceOrientation {
@@ -401,9 +458,49 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
             ![object isKindOfClass:AVMetadataMachineReadableCodeObject.class]) continue;
         AVMetadataMachineReadableCodeObject *code = (id)[self.previewLayer transformedMetadataObjectForMetadataObject:object];
         if (!code.stringValue.length || !CGRectContainsRect(self.scanFrame, code.bounds)) continue;
-        [self.scannerHost completeScan:code.stringValue];
+        [self scannedContent:code.stringValue];
         return;
     }
+}
+// Completes with the linking code, or keeps scanning and says the QR code is not one.
+- (void)scannedContent:(NSString *)content {
+    NSString *code = [StashNativeLinkingCode codeFromContent:content];
+    if (code) [self.scannerHost completeScan:code];
+    else [self showInvalidCode:content];
+}
+// Stays up until no invalid code has been read for a while. Feedback and the announcement run once per
+// code, not on every frame that reads it.
+- (void)showInvalidCode:(NSString *)content {
+    NSUInteger generation = ++self.invalidGeneration;
+    NSTimeInterval hold = UIAccessibilityIsVoiceOverRunning() ? 2 * StashScannerInvalidHold : StashScannerInvalidHold;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.disposed && self.invalidGeneration == generation) [self hideInvalidCode];
+    });
+    if (!self.invalid.hidden && [content isEqualToString:self.invalidContent]) return;
+    self.invalidContent = content;
+    self.invalid.hidden = NO;
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    if (!reduceMotion && self.invalid.alpha == 0) self.invalid.transform = CGAffineTransformMakeScale(0.92, 0.92);
+    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.invalid.alpha = 1;
+        self.invalid.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
+    [feedback notificationOccurred:UINotificationFeedbackTypeError];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.invalidLabel.text);
+#if !__has_feature(objc_arc)
+    [feedback release];
+#endif
+}
+- (void)hideInvalidCode {
+    self.invalidContent = nil;
+    if (self.invalid.hidden) return;
+    NSUInteger generation = self.invalidGeneration;
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.invalid.alpha = 0;
+    } completion:^(BOOL finished) {
+        if (self.invalidGeneration == generation) self.invalid.hidden = YES;
+    }];
 }
 - (void)closeTapped {
     [self.scannerHost scannerRequestedDismissal];
@@ -413,6 +510,9 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     [self stopScanning];
     [self.spinner stopAnimating];
     self.closeButton.enabled = NO;
+    self.invalidGeneration++;
+    self.invalidContent = nil;
+    self.invalid.hidden = YES;
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     UIVisualEffectView *confirmation = [[UIVisualEffectView alloc] initWithEffect:nil];
     self.confirmation = confirmation;
@@ -498,7 +598,7 @@ static UILabel *StashScannerLabel(NSString *text, UIFontTextStyle style, CGFloat
     [_capture release]; [_metadata release]; [_preview release]; [_heading release]; [_closeButton release];
     [_callout release]; [_frameLayer release]; [_shadeLayer release]; [_status release];
     [_statusTitle release]; [_statusMessage release]; [_settingsButton release]; [_spinner release];
-    [_confirmation release];
+    [_confirmation release]; [_invalid release]; [_invalidLabel release]; [_invalidContent release];
     dispatch_release(_cameraQueue);
     [super dealloc];
 #endif

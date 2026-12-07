@@ -736,6 +736,8 @@ public class MainViewModel extends AndroidViewModel {
       scannerConfig.cameraUnavailableText = text;
     } else if (title == R.string.code_link_connected) {
       scannerConfig.connectedText = text;
+    } else if (title == R.string.code_link_invalid_code) {
+      scannerConfig.invalidCodeText = text;
     }
   }
 
@@ -746,6 +748,7 @@ public class MainViewModel extends AndroidViewModel {
     scannerConfig.calloutSubtitle = null;
     scannerConfig.cameraUnavailableText = null;
     scannerConfig.connectedText = null;
+    scannerConfig.invalidCodeText = null;
     scannerConfig.showCallout = true;
     refreshList();
   }
@@ -882,7 +885,9 @@ public class MainViewModel extends AndroidViewModel {
     list.add(SettingsItem.urlPreference(R.string.code_link_camera_unavailable,
         scannerConfig.cameraUnavailableText, 0, false, false));
     list.add(SettingsItem.urlPreference(R.string.code_link_connected,
-        scannerConfig.connectedText, 0, false, true));
+        scannerConfig.connectedText, 0, false, false));
+    list.add(SettingsItem.urlPreference(R.string.code_link_invalid_code,
+        scannerConfig.invalidCodeText, 0, false, true));
     list.add(SettingsItem.sectionFooter(R.string.code_link_text_help));
     list.add(SettingsItem.actionPreference(R.string.code_link_reset, true, true));
     return list;

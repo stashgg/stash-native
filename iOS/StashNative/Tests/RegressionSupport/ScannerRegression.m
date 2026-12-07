@@ -1,6 +1,7 @@
 #import "RegressionSupport.h"
 #import "../../Sources/StashNative/StashNativePrivate.h"
 #import "../../Sources/StashNativeCodeLink/StashNativeScannerViewController.h"
+#import "../../Sources/StashNativeCodeLink/StashNativeLinkingCode.h"
 #import <AVFoundation/AVFoundation.h>
 
 @interface StashNativeScannerViewController (Regression)
@@ -12,10 +13,17 @@
 @property (nonatomic, readonly) UILabel *statusTitle;
 @property (nonatomic, readonly) UILabel *statusMessage;
 @property (nonatomic, readonly) UIActivityIndicatorView *spinner;
+@property (nonatomic, readonly) UIView *invalid;
+@property (nonatomic, readonly) UILabel *invalidLabel;
 @property (nonatomic, strong) AVCaptureSession *capture;
 - (AVCaptureVideoPreviewLayer *)previewLayer;
 - (void)cameraFailed:(StashNativeScannerError)code message:(NSString *)message;
+- (void)scannedContent:(NSString *)content;
 @end
+
+NSString *StashLinkingCodeProbe(NSString *content) {
+    return [StashNativeLinkingCode codeFromContent:content];
+}
 
 @interface StashScannerCaptureProbe : AVCaptureSession
 @property (nonatomic, strong) dispatch_semaphore_t stopEntered;
@@ -170,6 +178,48 @@ void StashScannerLifecycleProbe(void (^completion)(NSDictionary *)) {
     });
 }
 
+void StashScannerInvalidCodeProbe(void (^completion)(NSDictionary *)) {
+    StashNative *owner = [StashNative new];
+    StashScannerDelegateProbe *delegate = [StashScannerDelegateProbe new];
+    delegate.owner = owner;
+    owner.delegate = delegate;
+    StashScannerSessionProbe *session = [StashScannerSessionProbe new];
+    session.owner = owner;
+    session.config = [StashNativeCardConfig new];
+    session.scanner = YES;
+    owner.session = session;
+    StashNativeScannerViewController *scanner = [StashNativeScannerViewController new];
+    scanner.scannerHost = session;
+    session.scannerController = scanner;
+    scanner.view.frame = CGRectMake(0, 0, 400, 560);
+    [scanner.view layoutIfNeeded];
+    [scanner scannedContent:@"https://example.com/login?code=abc"];
+    BOOL invalidShown = !scanner.invalid.hidden && [scanner.invalidLabel.text isEqualToString:@"Not valid linking code"];
+    BOOL kept = !session.scanCompleted && !session.closing && delegate.scans == 0 && owner.isCurrentlyPresented;
+    // The same code read again keeps the message up; it goes once nothing invalid is read for a while.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [scanner scannedContent:@"https://example.com/login?code=abc"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BOOL refreshed = !scanner.invalid.hidden;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                BOOL hidden = scanner.invalid.hidden;
+                [scanner scannedContent:@"https://hub.example.com/verify-custom-login?redirect="
+                    "game%3A%2F%2Flogin%3Fcode%3Dabc%253D"];
+                BOOL completing = session.scanCompleted && scanner.confirmation != nil && scanner.invalid.hidden;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    void (^finish)(void) = session.pendingDismissal;
+                    session.pendingDismissal = nil;
+                    if (finish) finish();
+                    BOOL delivered = delegate.scans == 1 && [delegate.content isEqualToString:@"abc="];
+                    [owner resetPresentationState];
+                    completion(@{@"invalidShown":@(invalidShown), @"kept":@(kept), @"refreshed":@(refreshed),
+                        @"hidden":@(hidden), @"completing":@(completing), @"deliveredCode":@(delivered)});
+                });
+            });
+        });
+    });
+}
+
 void StashScannerInterruptedConfirmationProbe(BOOL reset, void (^completion)(NSDictionary *)) {
     StashNative *owner = [StashNative new];
     StashScannerDelegateProbe *delegate = [StashScannerDelegateProbe new];
@@ -242,7 +292,14 @@ NSDictionary *StashScannerConfiguredLayoutProbe(CGSize size, StashNativeScannerC
     [scanner cameraFailed:StashNativeScannerErrorCameraUnavailable message:@"Diagnostic detail"];
     result[@"cameraUnavailableText"] = scanner.statusTitle.text;
     result[@"unavailableMessageHidden"] = @(scanner.statusMessage.hidden && scanner.statusMessage.text.length == 0);
+    [scanner scannedContent:@"plain text"];
+    [scanner.view layoutIfNeeded];
+    result[@"invalidCodeText"] = scanner.invalid.hidden ? @"" : scanner.invalidLabel.text;
+    result[@"invalidBounded"] = @(CGRectContainsRect(scanner.view.bounds, scanner.invalid.frame) &&
+        CGRectGetMinY(scanner.invalid.frame) >= CGRectGetMinY(frame) &&
+        fabs(CGRectGetMidX(scanner.invalid.frame) - CGRectGetMidX(frame)) < 1);
     [scanner showConnectedWithCompletion:nil];
+    result[@"invalidHiddenByConfirmation"] = @(scanner.invalid.hidden);
     result[@"connectedText"] = StashScannerText(scanner.confirmation, @"stash-code-link-connected-title");
     [scanner dispose];
     return result;

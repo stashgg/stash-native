@@ -19,7 +19,7 @@ public interface StashScannerHost {
   /** The user tapped the scanner's close control. */
   void requestDismiss();
 
-  /** Delivers a decoded QR payload once; the card shows Connected and closes. */
+  /** Delivers the linking code read from a QR code once; the card shows Connected and closes. */
   void completeScan(String content);
 
   /** Reports a camera error to the listener. The scanner reports at most one per session. */

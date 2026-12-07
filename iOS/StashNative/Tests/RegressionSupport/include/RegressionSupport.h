@@ -12,6 +12,8 @@ void StashScannerLifecycleProbe(void (^completion)(NSDictionary *));
 void StashScannerInterruptedConfirmationProbe(BOOL reset, void (^completion)(NSDictionary *));
 void StashScannerCaptureOrderingProbe(void (^completion)(NSDictionary *));
 void StashScannerUnavailableProbe(void (^completion)(NSDictionary *));
+void StashScannerInvalidCodeProbe(void (^completion)(NSDictionary *));
+NSString * _Nullable StashLinkingCodeProbe(NSString * _Nullable content);
 NSDictionary *StashScannerLayoutProbe(CGSize size);
 @class StashNativeScannerConfig;
 NSDictionary *StashScannerConfiguredLayoutProbe(CGSize size, StashNativeScannerConfig * _Nullable config);

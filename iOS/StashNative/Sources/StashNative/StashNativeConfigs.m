@@ -46,13 +46,14 @@
     copy.calloutSubtitle = self.calloutSubtitle;
     copy.cameraUnavailableText = self.cameraUnavailableText;
     copy.connectedText = self.connectedText;
+    copy.invalidCodeText = self.invalidCodeText;
     copy.showCallout = self.showCallout;
     return copy;
 }
 - (void)dealloc {
 #if !__has_feature(objc_arc)
     [_headerText release]; [_calloutTitle release]; [_calloutSubtitle release];
-    [_cameraUnavailableText release]; [_connectedText release];
+    [_cameraUnavailableText release]; [_connectedText release]; [_invalidCodeText release];
     [super dealloc];
 #endif
 }

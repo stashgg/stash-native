@@ -15,16 +15,22 @@ import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import android.os.Looper;
 import com.stash.stashnative.StashNative;
+import com.stash.stashnative.StashScannerHost;
 import com.stash.stashnative.StashScannerOptions;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Scanner chrome layout, copy, and QR decoding inside the module. */
@@ -42,6 +48,7 @@ public class ScannerViewTest {
     config.calloutSubtitle = "";
     config.cameraUnavailableText = "";
     config.connectedText = "";
+    config.invalidCodeText = "";
     StashScannerView defaults = new StashScannerView(host,
         StashScannerOptions.from(config), () -> {}, () -> {});
     assertTrue(hasText(defaults, "Scan QR code"));
@@ -61,14 +68,18 @@ public class ScannerViewTest {
     assertEquals("Camera unavailable", statusText.getText().toString());
     assertEquals(View.VISIBLE, statusText.getVisibility());
     assertEquals(View.GONE, spinner.getVisibility());
+    defaults.showInvalidCode("https://example.com/");
+    assertTrue(hasText(defaults, "Not valid linking code"));
     defaults.showConnected();
     assertTrue(hasText(defaults, "Connected"));
+    assertFalse(hasText(defaults, "Not valid linking code"));
     defaults.dispose();
     config.headerText = "Propojte svůj účet";
     config.calloutTitle = "Naskenujte kód obchodu";
     config.calloutSubtitle = "Umístěte QR kód doprostřed rámečku.\nاستخدم رمز المتجر";
     config.cameraUnavailableText = "Kamera není dostupná";
     config.connectedText = "Připojeno";
+    config.invalidCodeText = "Neplatný kód pro propojení";
     for (int[] size : new int[][] {{320, 480}, {400, 330}, {400, 560}, {660, 330}}) {
       config.showCallout = true;
       StashScannerView shown = new StashScannerView(host,
@@ -95,11 +106,64 @@ public class ScannerViewTest {
       shown.showStatus(R.string.stash_scanner_permission, false, true);
       assertTrue(hasText(shown, host.getString(R.string.stash_scanner_permission)));
       assertFalse(hasText(shown, config.cameraUnavailableText));
+      shown.showInvalidCode("plain text");
+      assertTrue(hasText(shown, config.invalidCodeText));
+      View invalid = ReflectionHelpers.getField(shown, "invalid");
+      layoutScanner(shown, size);
+      assertTrue(invalid.getLeft() >= 0 && invalid.getRight() <= size[0]);
+      assertTrue(invalid.getTop() >= shown.scanFrame().top && invalid.getBottom() <= size[1]);
+      assertEquals(shown.scanFrame().centerX(), (invalid.getLeft() + invalid.getRight()) / 2f, 1);
       shown.showConnected();
       assertTrue(hasText(shown, config.connectedText));
+      assertFalse(hasText(shown, config.invalidCodeText));
       shown.dispose();
       hidden.dispose();
     }
+  }
+
+  @Test public void onlyLinkingCodesCompleteTheScan() {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    List<String> completed = new ArrayList<>();
+    StashScannerSupport scanner = new StashScannerSupport(new StashScannerHost() {
+      @Override public Activity getActivity() {
+        return activity;
+      }
+
+      @Override public StashScannerOptions getScannerOptions() {
+        return StashScannerOptions.from(null);
+      }
+
+      @Override public boolean isDismissing() {
+        return false;
+      }
+
+      @Override public void requestDismiss() {}
+
+      @Override public void completeScan(String content) {
+        completed.add(content);
+      }
+
+      @Override public void reportScannerError(StashNative.ScannerError error) {}
+    });
+    layoutScanner(scanner.view, new int[] {400, 560});
+    View invalid = ReflectionHelpers.getField(scanner.view, "invalid");
+    scanner.scanned("https://example.com/login?code=abc");
+    assertTrue(completed.isEmpty());
+    assertTrue(hasText(scanner.view, "Not valid linking code"));
+    // The same code read again keeps the message up; it goes once nothing invalid is read.
+    ShadowLooper looper = org.robolectric.Shadows.shadowOf(Looper.getMainLooper());
+    looper.idleFor(2, TimeUnit.SECONDS);
+    scanner.scanned("https://example.com/login?code=abc");
+    looper.idleFor(2, TimeUnit.SECONDS);
+    assertEquals(View.VISIBLE, invalid.getVisibility());
+    looper.idleFor(3, TimeUnit.SECONDS);
+    assertEquals(View.GONE, invalid.getVisibility());
+    scanner.scanned("hello");
+    assertEquals(View.VISIBLE, invalid.getVisibility());
+    scanner.scanned("https://hub.example.com/verify-custom-login?redirect="
+        + "game%3A%2F%2Flogin%3Fcode%3Dabc%253D");
+    assertEquals(Collections.singletonList("abc="), completed);
+    scanner.dispose();
   }
 
   private static void layoutScanner(StashScannerView view, int[] size) {

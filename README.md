@@ -77,7 +77,7 @@ Docs: [In-Game Browser](https://stashgg.github.io/stash-native/usage/browser.htm
 
 ![QR code scanners on iPhone and Android](docs/assets/images/codelink-devices-dark.png)
 
-Links a player's Stash webshop account by scanning the QR code the webshop shows. Needs the optional `StashNativeCodeLink` module.
+Links a player's Stash webshop account by scanning the QR code the webshop shows and passing its linking code to your game. Needs the optional `StashNativeCodeLink` module.
 
 ```swift
 // iOS

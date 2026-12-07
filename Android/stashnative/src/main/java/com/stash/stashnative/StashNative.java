@@ -62,7 +62,11 @@ public class StashNative {
    */
   public interface StashNativeListener {
 
-    /** Returns the unchanged QR payload once, after Connected and the card's dismissal. */
+    /**
+     * Returns the linking code from a webshop QR code once, after Connected and the card's
+     * dismissal. The scanner reads the code from the shop's linking page URL or from the game's
+     * deep link; other QR codes keep the scanner open and do not call this.
+     */
     default void onQrCodeScanned(String content) {}
 
     /**
@@ -201,6 +205,11 @@ public class StashNative {
     public String cameraUnavailableText;
     /** Default: "Connected". */
     public String connectedText;
+    /**
+     * Shown while a scanned QR code is not a webshop linking code.
+     * Default: "Not valid linking code".
+     */
+    public String invalidCodeText;
     /** False removes the callout and gives its space to the scan frame. */
     public boolean showCallout = true;
   }
