@@ -5,7 +5,7 @@ final class ScannerOptionsViewController: UITableViewController {
     private let config: StashNativeScannerConfig
 
     private enum TextField: Int {
-        case header, title, subtitle, cameraUnavailable, connected
+        case header, title, subtitle, cameraUnavailable, connected, invalidCode
 
         var label: String {
             switch self {
@@ -14,6 +14,7 @@ final class ScannerOptionsViewController: UITableViewController {
             case .subtitle: return "Callout subtitle"
             case .cameraUnavailable: return "Camera unavailable text"
             case .connected: return "Connected text"
+            case .invalidCode: return "Invalid code text"
             }
         }
 
@@ -24,6 +25,7 @@ final class ScannerOptionsViewController: UITableViewController {
             case .subtitle: return "Keep the QR code centered inside the frame."
             case .cameraUnavailable: return "Camera unavailable"
             case .connected: return "Connected"
+            case .invalidCode: return "Not valid linking code"
             }
         }
 
@@ -34,6 +36,7 @@ final class ScannerOptionsViewController: UITableViewController {
             case .subtitle: return \.calloutSubtitle
             case .cameraUnavailable: return \.cameraUnavailableText
             case .connected: return \.connectedText
+            case .invalidCode: return \.invalidCodeText
             }
         }
     }
@@ -61,7 +64,7 @@ final class ScannerOptionsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
         case 1: return 3
-        case 2: return 2
+        case 2: return 3
         default: return 1
         }
     }
@@ -109,6 +112,7 @@ final class ScannerOptionsViewController: UITableViewController {
             config.calloutSubtitle = nil
             config.cameraUnavailableText = nil
             config.connectedText = nil
+            config.invalidCodeText = nil
             config.showCallout = true
             tableView.reloadData()
         }
@@ -154,7 +158,7 @@ final class ScannerOptionsViewController: UITableViewController {
 
     private func textField(at indexPath: IndexPath) -> TextField? {
         if indexPath.section == 0 { return .header }
-        if indexPath.section == 2 { return indexPath.row == 0 ? .cameraUnavailable : .connected }
+        if indexPath.section == 2 { return [.cameraUnavailable, .connected, .invalidCode][indexPath.row] }
         return indexPath.section == 1 && indexPath.row > 0 ? TextField(rawValue: indexPath.row) : nil
     }
 }

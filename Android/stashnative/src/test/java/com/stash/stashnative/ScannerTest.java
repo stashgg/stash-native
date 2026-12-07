@@ -261,6 +261,7 @@ public class ScannerTest {
     config.calloutSubtitle = "Umístěte QR kód doprostřed.\nاستخدم رمز المتجر";
     config.cameraUnavailableText = "Kamera není dostupná";
     config.connectedText = "Připojeno";
+    config.invalidCodeText = "Neplatný kód pro propojení";
     config.showCallout = false;
     Thread worker = new Thread(() -> plugin.openScanner(host, config));
     worker.start();
@@ -270,6 +271,7 @@ public class ScannerTest {
     config.calloutSubtitle = null;
     config.cameraUnavailableText = null;
     config.connectedText = null;
+    config.invalidCodeText = null;
     config.showCallout = true;
     idle(0);
     Intent intent = Shadows.shadowOf(host).getNextStartedActivity();
@@ -285,6 +287,7 @@ public class ScannerTest {
       assertEquals("Umístěte QR kód doprostřed.\nاستخدم رمز المتجر", restored.calloutSubtitle);
       assertEquals("Kamera není dostupná", restored.cameraUnavailableText);
       assertEquals("Připojeno", restored.connectedText);
+      assertEquals("Neplatný kód pro propojení", restored.invalidCodeText);
       assertFalse(restored.showCallout);
       assertEquals(StashNative.CardConfig.ORIENTATION_FOLLOW_HOST,
           StashPresentationOptions.read(intent).orientation);

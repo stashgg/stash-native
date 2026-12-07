@@ -338,7 +338,7 @@ public final class StashScannerSupport extends StashScannerContent
       if (content != null) {
         main.post(() -> {
           if (epoch == generation && snapshot == region && resumed && !disposed && !confirming) {
-            host.completeScan(content);
+            scanned(content);
           }
         });
       }
@@ -346,6 +346,16 @@ public final class StashScannerSupport extends StashScannerContent
       // A frame invalidated by a camera reconfiguration is skipped.
     } finally {
       image.close();
+    }
+  }
+
+  /** Completes with the linking code, or keeps scanning and says the QR code is not one. */
+  void scanned(String content) {
+    String code = StashLinkingCode.fromContent(content);
+    if (code != null) {
+      host.completeScan(code);
+    } else {
+      view.showInvalidCode(content);
     }
   }
 

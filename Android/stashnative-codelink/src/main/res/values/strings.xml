@@ -8,4 +8,5 @@
     <string name="stash_scanner_unavailable">Camera unavailable</string>
     <string name="stash_scanner_settings">Open Settings</string>
     <string name="stash_scanner_connected">Connected</string>
+    <string name="stash_scanner_invalid_code">Not valid linking code</string>
 </resources>
