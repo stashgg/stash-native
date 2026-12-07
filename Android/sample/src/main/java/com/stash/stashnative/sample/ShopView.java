@@ -198,7 +198,7 @@ final class ShopView extends FrameLayout {
           Math.round(cardWidth), Math.round(cardHeight));
       params.leftMargin = Math.round(left + (i % columns) * (cardWidth + gap));
       params.topMargin = Math.round(gridTop + (i / columns) * (cardHeight + gap));
-      content.addView(productCard(ShopCatalog.PRODUCTS.get(i)), params);
+      content.addView(productCard(ShopCatalog.PRODUCTS.get(i), cardWidth), params);
     }
     // Scroll range: the grid plus the space under it down to the footnote's top edge.
     content.setMinimumHeight(Math.round(gridTop + gridHeight + (height - footnoteTop)
@@ -294,7 +294,7 @@ final class ShopView extends FrameLayout {
     addView(footnote, params);
   }
 
-  private View productCard(ShopCatalog.Product product) {
+  private View productCard(ShopCatalog.Product product, float cardWidth) {
     Context context = getContext();
     LinearLayout card = new LinearLayout(context);
     card.setOrientation(LinearLayout.VERTICAL);
@@ -307,6 +307,7 @@ final class ShopView extends FrameLayout {
     name.setGravity(Gravity.CENTER);
     name.setSingleLine(true);
     name.setEllipsize(TextUtils.TruncateAt.END);
+    fitWidth(name, cardWidth - px(28, scale));
     card.addView(name, weighted(20));
 
     FrameLayout slot = new FrameLayout(context);
@@ -361,6 +362,15 @@ final class ShopView extends FrameLayout {
     text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(sizeDp, factor));
     text.setIncludeFontPadding(false);
     return text;
+  }
+
+  /** Shrinks the text, down to 70% of its size, until it fits {@code width} on one line. */
+  private static void fitWidth(TextView text, float width) {
+    float size = text.getTextSize();
+    float needed = text.getPaint().measureText(text.getText().toString());
+    if (needed > width && needed > 0) {
+      text.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * Math.max(0.7f, width / needed));
+    }
   }
 
   private static LinearLayout.LayoutParams weighted(float weight) {
