@@ -32,6 +32,12 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Robolectric loads the Android framework jar into each sandbox. With Gradle's default 512 MB
+            // test heap the suite runs out of memory partway through (OutOfMemoryError in FileMap), and a
+            // random test fails.
+            maxHeapSize = '2g'
+        }
     }
 
     publishing {
