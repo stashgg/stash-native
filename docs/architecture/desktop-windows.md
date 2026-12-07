@@ -11,7 +11,7 @@ description: How the Windows desktop host works. In development, not released ye
 
 The Windows host wraps web checkout in WebView2 (Microsoft Edge Evergreen runtime), presents it as a card over the game's own window and exposes the same `window.stash_sdk` bridge as mobile. Native apps and custom engines use the header-only C++ facade [`Desktop/Windows/include/StashNativeCard.hpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/include/StashNativeCard.hpp); game engines bind the C ABI in [`Desktop/include/StashNativeDesktop.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/include/StashNativeDesktop.h). One DLL ships (`StashNativeDesktop.dll`, static CRT, static WebView2 loader).
 
-Minimum platform: Windows 10 1809 or Windows 11 with the WebView2 Evergreen runtime (preinstalled on Windows 11 and updated Windows 10). x64.
+Minimum platform: Windows 10 1809 or Windows 11 with the WebView2 Evergreen runtime (preinstalled on Windows 11 and updated Windows 10). x64 and ARM64.
 
 ## Source Files
 
@@ -25,7 +25,7 @@ Minimum platform: Windows 10 1809 or Windows 11 with the WebView2 Evergreen runt
 | Web message parsing, user data folder | [`Desktop/Windows/src/StashDesktopWebMessage.cpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/src/StashDesktopWebMessage.cpp) |
 | C ABI exports | [`Desktop/Windows/src/StashNativeDesktopExports.cpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/src/StashNativeDesktopExports.cpp) |
 | Private declarations | [`Desktop/Windows/src/StashNativeCardPrivate.hpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/src/StashNativeCardPrivate.hpp) |
-| CMake project (DLL, tests, sample; fetches the WebView2 SDK) | [`Desktop/Windows/CMakeLists.txt`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/CMakeLists.txt) |
+| CMake project (DLL, tests, sample; fetches the pinned, hash-checked WebView2 SDK) | [`Desktop/Windows/CMakeLists.txt`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/CMakeLists.txt) |
 | Local build wrapper | [`Desktop/Windows/build_plugin.ps1`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/build_plugin.ps1) |
 
 Sample app (Win32): [`Desktop/Windows/Sample/`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/Sample/).
@@ -55,7 +55,7 @@ Threading: every call must come from the thread that owns the host window's mess
 
 ## Injection And Bridge Model
 
-The script is [`Desktop/shared/StashSdkScript.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashSdkScript.h) with the WebView2 prelude (`window.chrome.webview.postMessage({type, data})`), added with `AddScriptToExecuteOnDocumentCreated`. WebView2 runs document-created scripts in every frame, so the script returns immediately outside the top document, and `WebMessageReceived` ignores messages whose source is not the top document. [`StashDesktopWebMessage.cpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/src/StashDesktopWebMessage.cpp) turns the `{type, data}` object into the message name and payload (string values unquoted, objects as JSON text); dispatch is `Session::handleMessage`, shared with macOS.
+The script is [`Desktop/shared/StashSdkScript.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashSdkScript.h) with the WebView2 prelude (`window.chrome.webview.postMessage({type, data})`), added with `AddScriptToExecuteOnDocumentCreated`. WebView2 runs document-created scripts in every frame, so the script returns immediately outside the top document, and the host subscribes only to `ICoreWebView2::WebMessageReceived`, which WebView2 raises for the top document; a frame's messages go to the per-frame event, which is not subscribed. The local proof run checks it: the validation page's challenge iframe posts to the host directly and must not be heard. [`StashDesktopWebMessage.cpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/src/StashDesktopWebMessage.cpp) turns the `{type, data}` object into the message name and payload (string values unquoted, objects as JSON text); dispatch is `Session::handleMessage`, shared with macOS.
 
 ## Runtime Architecture
 
