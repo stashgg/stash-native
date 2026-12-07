@@ -231,7 +231,7 @@ public class StashNative {
     plugin = StashNativePlugin.getInstance();
   }
 
-  private static final String SDK_VERSION = "3.0.0";
+  private static final String SDK_VERSION = "3.1.0";
 
   /** Returns the SDK version string (e.g. "3.0.0"). */
   public static String getVersion() {

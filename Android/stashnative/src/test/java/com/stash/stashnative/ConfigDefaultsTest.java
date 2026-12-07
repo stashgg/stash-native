@@ -41,5 +41,5 @@ public class ConfigDefaultsTest {
     assertEquals(0f, StashPresentationOptions.card(config).margin, 0);
   }
 
-  @Test public void reportsVersionThree() { assertEquals("3.0.0", StashNative.getVersion()); }
+  @Test public void reportsVersionThree() { assertEquals("3.1.0", StashNative.getVersion()); }
 }

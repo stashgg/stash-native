@@ -40,7 +40,7 @@ Install the native packages as described below. Prebuilt XCFrameworks and AARs a
 Requires iOS 15 or later and Xcode 27.1. In Xcode, choose **File > Add Package Dependencies**, enter `https://github.com/stashgg/stash-native.git`, and add the `StashNative` library. In `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/stashgg/stash-native.git", from: "3.0.0"),
+.package(url: "https://github.com/stashgg/stash-native.git", from: "3.1.0"),
 // Target dependencies:
 .product(name: "StashNative", package: "stash-native"),
 ```

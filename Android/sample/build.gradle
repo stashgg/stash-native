@@ -11,8 +11,8 @@ android {
         minSdk 21
         targetSdk 34
         // Sample identity matches the SDK: com.stash.native, version = SDK_VERSION (versionCode = major*10000 + minor*100 + patch).
-        versionCode 30000
-        versionName "3.0.0"
+        versionCode 30100
+        versionName "3.1.0"
     }
 
     buildTypes {
