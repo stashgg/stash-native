@@ -11,6 +11,12 @@
   <b>Bank challenge frame</b>
   <div id="s">Verifying it's you...</div>
 <script>
+  // A frame inside the checkout must never drive the host. Every route the platforms expose is
+  // tried; if any of these reaches the host, the local proof run sees a payment failure and fails.
+  try { window.stash_sdk && window.stash_sdk.onPaymentFailure({ from: 'subframe' }); } catch (e) {}
+  try { window.chrome.webview.postMessage({ type: 'stashPaymentFailure', data: { from: 'subframe' } }); } catch (e) {}
+  try { window.webkit.messageHandlers.stashPaymentFailure.postMessage({ from: 'subframe' }); } catch (e) {}
+
   // Simulates a 3DS2 ACS challenge completing and notifying the merchant page.
   setTimeout(() => {
     document.getElementById('s').innerHTML = '<span class="ok">Approved</span>';

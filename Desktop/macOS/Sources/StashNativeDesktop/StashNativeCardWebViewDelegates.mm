@@ -499,6 +499,12 @@ static void StashAddTimerToMainRunLoop(NSTimer *timer) {
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)userContentController;
+    // Only the top document drives the bridge, as on iOS. The bridge script is installed in the main
+    // frame only, but the message handlers are reachable from every frame, so a payment provider's or
+    // a 3-D Secure iframe could otherwise report a payment result or close the card.
+    if (!message.frameInfo.isMainFrame) {
+        return;
+    }
     [_core handleMessageNamed:message.name body:message.body fromWebView:message.webView];
 }
 

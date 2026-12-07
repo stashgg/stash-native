@@ -251,7 +251,8 @@ void wireWebView(ICoreWebView2 *webView) {
                            }
                            // ICoreWebView2::WebMessageReceived is raised for the top document only (frames
                            // use the frame event, which is not subscribed), so every message here is the
-                           // checkout's. Delivery is asynchronous: the document may already have moved on,
+                           // checkout's. The local proof run checks it: its challenge iframe posts here
+                           // directly and must not be heard. Delivery is asynchronous: the document may already have moved on,
                            // which is no reason to drop a payment result it posted.
                            LPWSTR json = nullptr;
                            if (SUCCEEDED(args->get_WebMessageAsJson(&json)) && json != nullptr) {
