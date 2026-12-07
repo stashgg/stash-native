@@ -80,7 +80,9 @@ public class MainActivity extends AppCompatActivity {
   private boolean shopVisible;
   private ShopCatalog.Product shopPending;
   private boolean shopRequestInFlight;
-  private int statusBarInset;
+  /** Status, navigation and cutout insets; the Shop runs behind them, the test screens do not. */
+  private Insets systemBars = Insets.NONE;
+  private android.graphics.drawable.Drawable bottomNavBackground;
   private java.util.concurrent.Future<?> pendingRequest;
   private java.util.concurrent.Future<?> pendingBackdropLoad;
   private int backdropLoadGeneration;
@@ -123,12 +125,8 @@ public class MainActivity extends AppCompatActivity {
     ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
       Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
           | WindowInsetsCompat.Type.displayCutout());
-      statusBarInset = bars.top;
-      // The Shop's dark top bar runs behind the status bar and pads its own content below it.
-      view.setPadding(bars.left, shopVisible ? 0 : bars.top, bars.right, bars.bottom);
-      if (shopView != null) {
-        shopView.setTopInset(bars.top);
-      }
+      systemBars = bars;
+      applySystemBars();
       boolean dark = (getResources().getConfiguration().uiMode
           & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
       WindowInsetsControllerCompat controller =
@@ -237,38 +235,18 @@ public class MainActivity extends AppCompatActivity {
     });
 
     shopInventory = new ShopInventory(this);
-    shopView = new ShopView(this, shopInventory, new ShopView.Listener() {
-      @Override
-      public void onBuy(ShopCatalog.Product product) {
-        withNotificationPermission(() -> startShopPurchase(product));
-      }
-
-      @Override
-      public void onToggleOrientation() {
-        shopInventory.setLandscape(!shopInventory.landscape());
-        shopView.refresh();
-        applyOrientationLock();
-      }
-
-      @Override
-      public void onOpenSettings() {
-        activeDialog = ShopDialogs.showSettings(MainActivity.this, shopInventory, () -> { });
-      }
-    });
+    shopView = new ShopView(this, shopInventory,
+        product -> withNotificationPermission(() -> startShopPurchase(product)));
     shopView.setVisibility(View.GONE);
-    // Above the list and app bar, below the callback chips and the bottom navigation.
+    // Full screen, behind the status bar and the bottom navigation; above the list and app bar,
+    // below the callback chips and the bottom navigation.
     binding.getRoot().addView(shopView,
         binding.getRoot().indexOfChild(binding.callbackChipContainer),
         new CoordinatorLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    binding.bottomNav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-      CoordinatorLayout.LayoutParams params =
-          (CoordinatorLayout.LayoutParams) shopView.getLayoutParams();
-      if (params.bottomMargin != b - t) {
-        params.bottomMargin = b - t;
-        shopView.setLayoutParams(params);
-      }
-    });
+    // The Shop keeps its cards clear of the bottom navigation, whose height includes its inset.
+    binding.bottomNav.addOnLayoutChangeListener(
+        (v, l, t, r, b, ol, ot, or, ob) -> updateShopInsets());
 
     binding.bottomNav.setOnItemSelectedListener(item -> {
       cancelPendingRequest();
@@ -453,7 +431,7 @@ public class MainActivity extends AppCompatActivity {
   // Shows stashdemo:// deeplinks fired from the test card to simulate a payment redirect.
   private void showDeepLink(String url) {
     Log.i(TAG, "Deeplink received");
-    // Browser checkout returns its result through the deeplink.
+    // A shop checkout that ends in the browser returns its result through the deeplink.
     if (url.contains("stash-pay/success") && finishShopPurchase(true, null)) {
       return;
     } else if (url.contains("stash-pay/failure") && finishShopPurchase(false, null)) {
@@ -669,13 +647,6 @@ public class MainActivity extends AppCompatActivity {
   }
 
   private void applyOrientationLock() {
-    if (shopVisible) {
-      // The Shop locks to portrait or landscape like a game; the toggle sits in its top bar.
-      setRequestedOrientation(shopInventory.landscape()
-          ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-          : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-      return;
-    }
     setRequestedOrientation(viewModel.isLockLandscape()
         ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
@@ -1084,7 +1055,7 @@ public class MainActivity extends AppCompatActivity {
 
   // ---- Shop tab -------------------------------------------------------------------------------
 
-  /** Shows or hides the Shop over the test screens; the bottom navigation stays. */
+  /** Shows or hides the Sample Shop over the test screens; the bottom navigation stays. */
   private void showShop(boolean show) {
     if (shopVisible == show || binding == null) {
       return;
@@ -1096,19 +1067,52 @@ public class MainActivity extends AppCompatActivity {
     if (show) {
       shopView.refresh();
       binding.callbackChipContainer.removeAllViews();
+      // Let the shop show through the bottom navigation.
+      bottomNavBackground = binding.bottomNav.getBackground();
+      binding.bottomNav.setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(
+          com.google.android.material.color.MaterialColors.getColor(
+              binding.bottomNav, com.google.android.material.R.attr.colorSurface), 0xD9));
+    } else if (bottomNavBackground != null) {
+      binding.bottomNav.setBackground(bottomNavBackground);
+      bottomNavBackground = null;
     }
-    applyOrientationLock();
     updateToolbarForScreen();
+    applySystemBars();
     ViewCompat.requestApplyInsets(binding.getRoot());
   }
 
-  /** Creates a checkout link for the product and opens it in the card or the browser. */
+  /**
+   * The test screens sit inside the system bars. The Shop fills the window: the bottom navigation
+   * pads itself above the navigation bar, and the Shop insets its content instead.
+   */
+  private void applySystemBars() {
+    if (binding == null) {
+      return;
+    }
+    Insets bars = systemBars;
+    if (shopVisible) {
+      binding.getRoot().setPadding(0, 0, 0, 0);
+      binding.bottomNav.setPadding(bars.left, 0, bars.right, bars.bottom);
+    } else {
+      binding.getRoot().setPadding(bars.left, bars.top, bars.right, bars.bottom);
+      binding.bottomNav.setPadding(0, 0, 0, 0);
+    }
+    updateShopInsets();
+  }
+
+  private void updateShopInsets() {
+    if (shopView != null && binding != null) {
+      shopView.setInsets(systemBars.left, systemBars.top, systemBars.right,
+          binding.bottomNav.getHeight());
+    }
+  }
+
+  /** Creates a checkout link for the product and opens it in the checkout card. */
   private void startShopPurchase(ShopCatalog.Product product) {
     if (!shopVisible || shopRequestInFlight || StashNative.getInstance().isCurrentlyPresented()) {
       return;
     }
-    final boolean browser = shopInventory.browserCheckout();
-    final String payload = ShopCatalog.checkoutPayload(product, shopInventory.linkTestMode());
+    final String payload = ShopCatalog.checkoutPayload(product);
     cancelPendingRequest();
     shopRequestInFlight = true;
     shopView.setBusy(product.id);
@@ -1119,11 +1123,8 @@ public class MainActivity extends AppCompatActivity {
             shopRequestInFlight = false;
             shopView.setBusy(null);
             shopPending = product;
-            if (browser) {
-              StashNative.getInstance().openBrowser(MainActivity.this, url);
-            } else {
-              presentShopCard(url);
-            }
+            // The same card the Test tab opens, with the Settings tab's options.
+            presentCard(url);
           }
 
           @Override
@@ -1135,22 +1136,6 @@ public class MainActivity extends AppCompatActivity {
                 message);
           }
         });
-  }
-
-  /**
-   * Opens the card in portrait. When the shop is locked to landscape the SDK shows the card in
-   * its own portrait screen over a capture of the shop, and the game keeps its orientation.
-   */
-  private void presentShopCard(String url) {
-    if (isFinishing() || isDestroyed()) {
-      return;
-    }
-    StashNative.CardConfig config = new StashNative.CardConfig();
-    config.orientationPreference = StashNative.CardConfig.ORIENTATION_PORTRAIT;
-    StashNative.setBackdropBitmap(shopInventory.landscape()
-        ? SampleBackdropCapture.capture(getWindow().getDecorView())
-        : null);
-    StashNative.getInstance().openCard(this, url, config);
   }
 
   /**
