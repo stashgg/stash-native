@@ -64,11 +64,15 @@ jobs:
       - name: Build the bundle and verify its exports
         run: Desktop/macOS/build_bundle.sh
 
+      # The product directory differs between toolchains (.build/apple, .build/out), so SwiftPM is
+      # asked for it.
       - name: Build the sample (universal)
         working-directory: Desktop
         run: |
           swift build -c release --arch arm64 --arch x86_64 --product StashNativeDesktopSample
-          lipo -archs .build/apple/Products/Release/StashNativeDesktopSample
+          bin="$(swift build -c release --arch arm64 --arch x86_64 --product StashNativeDesktopSample --show-bin-path)"
+          lipo -archs "$bin/StashNativeDesktopSample"
+          echo "SAMPLE=$bin/StashNativeDesktopSample" >> "$GITHUB_ENV"
 
       # local: the offline validation page's full bridge round trip, with a challenge iframe that
       # tries to reach the host and must not. secure: file:// and http:// are refused.
@@ -77,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
           for mode in local secure; do
-            ./.build/apple/Products/Release/StashNativeDesktopSample -stash-auto "$mode" 2>&1 | tee "proof-$mode.log" | grep STASH-PROOF
+            "$SAMPLE" -stash-auto "$mode" 2>&1 | tee "proof-$mode.log" | grep STASH-PROOF
             grep -q "STASH-PROOF $mode: RESULT: PASS" "proof-$mode.log"
           done
 
