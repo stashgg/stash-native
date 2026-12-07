@@ -15,6 +15,9 @@ final class ForwardingNavigationController: UINavigationController {
     override var shouldAutorotate: Bool {
         viewControllers.first?.shouldAutorotate ?? true
     }
+    override var childForStatusBarStyle: UIViewController? {
+        viewControllers.first
+    }
 }
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {

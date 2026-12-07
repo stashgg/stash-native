@@ -113,6 +113,20 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
     var pendingAlerts: [(String, String)] = []
     var generateRequest: URLSessionDataTask?
     var generateRequestId = UUID()
+    /// Runs if the pending generate request is cancelled or superseded before it completes.
+    var onGenerateCancel: (() -> Void)?
+
+    // MARK: - Shop tab
+    let shopInventory = ShopInventory()
+    lazy var shopView: ShopView = {
+        let shop = ShopView(inventory: shopInventory)
+        shop.delegate = self
+        return shop
+    }()
+    /// Purchase waiting for a checkout result; the next payment callback belongs to it.
+    var shopPending: ShopProduct?
+    /// True while a shop checkout link is being created.
+    var shopRequestInFlight = false
 
     // MARK: - App orientation lock
     var lockLandscape = false
@@ -137,6 +151,7 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
         case test
         case settings
         case api
+        case shop
     }
 
     var currentTab: Tab = .test
@@ -147,6 +162,7 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
         case .test: return [.card, .browser, .scanner]
         case .settings: return [.presentationOptions, .other, .about]
         case .api: return [.checkoutGenerationSettings]
+        case .shop: return []
         }
     }
 
@@ -286,7 +302,15 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        lockLandscape ? .landscape : .all
+        // The Shop locks to portrait or landscape like a game; the toggle sits in its top bar.
+        if currentTab == .shop {
+            return shopInventory.landscape ? .landscape : .portrait
+        }
+        return lockLandscape ? .landscape : .all
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        currentTab == .shop ? .lightContent : .default
     }
 
     override var shouldAutorotate: Bool { true }
@@ -326,7 +350,9 @@ class ViewController: UIViewController, UITableViewDataSource, UITableViewDelega
             tag: Tab.settings.rawValue)
         let api = UITabBarItem(
             title: "Instances", image: UIImage(systemName: "key"), tag: Tab.api.rawValue)
-        tabBar.items = [test, settings, api]
+        let shop = UITabBarItem(
+            title: "Shop", image: UIImage(systemName: "bag"), tag: Tab.shop.rawValue)
+        tabBar.items = [test, settings, shop, api]
         tabBar.selectedItem = test
         tabBar.delegate = self
     }

@@ -23,6 +23,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -72,6 +73,14 @@ public class MainActivity extends AppCompatActivity {
   /** Card opens that passed presentCard's guard (tests observe). */
   int cardOpenRequests;
   private volatile HttpURLConnection activeConnection;
+
+  // Shop tab: the mock store, its saved state, and the purchase waiting for a checkout result.
+  private ShopView shopView;
+  private ShopInventory shopInventory;
+  private boolean shopVisible;
+  private ShopCatalog.Product shopPending;
+  private boolean shopRequestInFlight;
+  private int statusBarInset;
   private java.util.concurrent.Future<?> pendingRequest;
   private java.util.concurrent.Future<?> pendingBackdropLoad;
   private int backdropLoadGeneration;
@@ -114,12 +123,17 @@ public class MainActivity extends AppCompatActivity {
     ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
       Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
           | WindowInsetsCompat.Type.displayCutout());
-      view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+      statusBarInset = bars.top;
+      // The Shop's dark top bar runs behind the status bar and pads its own content below it.
+      view.setPadding(bars.left, shopVisible ? 0 : bars.top, bars.right, bars.bottom);
+      if (shopView != null) {
+        shopView.setTopInset(bars.top);
+      }
       boolean dark = (getResources().getConfiguration().uiMode
           & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
       WindowInsetsControllerCompat controller =
           WindowCompat.getInsetsController(getWindow(), view);
-      controller.setAppearanceLightStatusBars(!dark);
+      controller.setAppearanceLightStatusBars(!dark && !shopVisible);
       controller.setAppearanceLightNavigationBars(!dark);
       return WindowInsetsCompat.CONSUMED;
     });
@@ -222,10 +236,47 @@ public class MainActivity extends AppCompatActivity {
       return false;
     });
 
+    shopInventory = new ShopInventory(this);
+    shopView = new ShopView(this, shopInventory, new ShopView.Listener() {
+      @Override
+      public void onBuy(ShopCatalog.Product product) {
+        withNotificationPermission(() -> startShopPurchase(product));
+      }
+
+      @Override
+      public void onToggleOrientation() {
+        shopInventory.setLandscape(!shopInventory.landscape());
+        shopView.refresh();
+        applyOrientationLock();
+      }
+
+      @Override
+      public void onOpenSettings() {
+        activeDialog = ShopDialogs.showSettings(MainActivity.this, shopInventory, () -> { });
+      }
+    });
+    shopView.setVisibility(View.GONE);
+    // Above the list and app bar, below the callback chips and the bottom navigation.
+    binding.getRoot().addView(shopView,
+        binding.getRoot().indexOfChild(binding.callbackChipContainer),
+        new CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    binding.bottomNav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      CoordinatorLayout.LayoutParams params =
+          (CoordinatorLayout.LayoutParams) shopView.getLayoutParams();
+      if (params.bottomMargin != b - t) {
+        params.bottomMargin = b - t;
+        shopView.setLayoutParams(params);
+      }
+    });
+
     binding.bottomNav.setOnItemSelectedListener(item -> {
       cancelPendingRequest();
       int id = item.getItemId();
-      if (id == R.id.tab_test) {
+      showShop(id == R.id.tab_shop);
+      if (id == R.id.tab_shop) {
+        return true;
+      } else if (id == R.id.tab_test) {
         viewModel.navigateTo(MainViewModel.Screen.TEST);
       } else if (id == R.id.tab_settings) {
         viewModel.navigateTo(MainViewModel.Screen.SETTINGS);
@@ -282,19 +333,30 @@ public class MainActivity extends AppCompatActivity {
         String label = order != null && !order.isEmpty()
             ? "Payment Success · " + order
             : "Payment Success";
-        runOnUiThread(() -> addCallbackChip(label));
+        runOnUiThread(() -> {
+          if (!finishShopPurchase(true, null)) {
+            addCallbackChip(label);
+          }
+        });
       }
 
       @Override
       public void onPaymentFailure() {
         Log.i(TAG, "Payment failed");
-        runOnUiThread(() -> addCallbackChip("Payment Failure"));
+        runOnUiThread(() -> {
+          if (!finishShopPurchase(false, null)) {
+            addCallbackChip("Payment Failure");
+          }
+        });
       }
 
       @Override
       public void onCardDismissed() {
         Log.i(TAG, "Card dismissed");
-        runOnUiThread(() -> addCallbackChip("Card Dismissed"));
+        runOnUiThread(() -> {
+          shopPending = null;
+          addCallbackChip("Card Dismissed");
+        });
       }
 
       @Override
@@ -312,7 +374,11 @@ public class MainActivity extends AppCompatActivity {
       @Override
       public void onNetworkError() {
         Log.e(TAG, "Network error");
-        runOnUiThread(() -> addCallbackChip("Network Error"));
+        runOnUiThread(() -> {
+          if (!finishShopPurchase(false, getString(R.string.shop_failed_network))) {
+            addCallbackChip("Network Error");
+          }
+        });
       }
 
       @Override
@@ -324,7 +390,10 @@ public class MainActivity extends AppCompatActivity {
       @Override
       public void onBrowserDismissed() {
         Log.i(TAG, "Browser dismissed");
-        runOnUiThread(() -> addCallbackChip("Browser Dismissed"));
+        runOnUiThread(() -> {
+          shopPending = null;
+          addCallbackChip("Browser Dismissed");
+        });
       }
 
     };
@@ -384,6 +453,12 @@ public class MainActivity extends AppCompatActivity {
   // Shows stashdemo:// deeplinks fired from the test card to simulate a payment redirect.
   private void showDeepLink(String url) {
     Log.i(TAG, "Deeplink received");
+    // Browser checkout returns its result through the deeplink.
+    if (url.contains("stash-pay/success") && finishShopPurchase(true, null)) {
+      return;
+    } else if (url.contains("stash-pay/failure") && finishShopPurchase(false, null)) {
+      return;
+    }
     if (url.contains("stash-pay/success")) {
       addCallbackChip("Deeplink · Payment Success");
     } else if (url.contains("stash-pay/failure")) {
@@ -429,7 +504,8 @@ public class MainActivity extends AppCompatActivity {
    * timestamp. Tap to dismiss, or let it expire.
    */
   private void addCallbackChip(String label) {
-    if (binding == null) {
+    // The Shop reports results in its own dialogs; chips belong to the test screens.
+    if (binding == null || shopVisible) {
       return;
     }
     final LinearLayout container = binding.callbackChipContainer;
@@ -527,6 +603,11 @@ public class MainActivity extends AppCompatActivity {
       return;
     }
     // Test shows the Stash wordmark logo; every other screen uses a text title.
+    if (shopVisible) {
+      // The Shop has no sub-screens; Back stays with the system.
+      backToParent.setEnabled(false);
+      return;
+    }
     MainViewModel.Screen screen = viewModel.getCurrentScreen();
     backToParent.setEnabled(parentOf(screen) != null);
     boolean isTest = screen == MainViewModel.Screen.TEST;
@@ -588,6 +669,13 @@ public class MainActivity extends AppCompatActivity {
   }
 
   private void applyOrientationLock() {
+    if (shopVisible) {
+      // The Shop locks to portrait or landscape like a game; the toggle sits in its top bar.
+      setRequestedOrientation(shopInventory.landscape()
+          ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+      return;
+    }
     setRequestedOrientation(viewModel.isLockLandscape()
         ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
@@ -832,6 +920,12 @@ public class MainActivity extends AppCompatActivity {
   /** Supersedes the pending generate request; its completion can no longer reach the UI. */
   private void cancelPendingRequest() {
     requestGeneration++;
+    if (shopRequestInFlight) {
+      shopRequestInFlight = false;
+      if (shopView != null) {
+        shopView.setBusy(null);
+      }
+    }
     if (pendingRequest != null) {
       pendingRequest.cancel(true);
       pendingRequest = null;
@@ -857,6 +951,13 @@ public class MainActivity extends AppCompatActivity {
         R.string.error_generate_webshop_url, "authenticated webshop URL");
   }
 
+  /** Where a generate request reports; both run on the main thread for the latest request. */
+  private interface GenerateCallback {
+    void onUrl(String url);
+
+    void onError(String message);
+  }
+
   /**
    * Signs the saved payload, POSTs it, and opens the returned URL in the card or the browser.
    * The body is whatever the user saved in Settings; it is signed and sent byte for byte.
@@ -864,16 +965,40 @@ public class MainActivity extends AppCompatActivity {
   private void generateAndOpen(String path, final String payload, final boolean openInBrowser,
       final int errorRes, final String label) {
     cancelPendingRequest();
+    generate(path, payload, errorRes, label, new GenerateCallback() {
+      @Override
+      public void onUrl(String url) {
+        if (openInBrowser) {
+          Log.i(TAG, "Opening browser");
+          StashNative.getInstance().openBrowser(MainActivity.this, url);
+        } else {
+          presentCard(url);
+        }
+      }
+
+      @Override
+      public void onError(String message) {
+        showOutcomeDialog("Error", message);
+      }
+    });
+  }
+
+  /**
+   * Signs the payload with the selected instance, POSTs it, and reports the returned URL. Call
+   * {@link #cancelPendingRequest()} first so this becomes the only request that may report.
+   */
+  private void generate(String path, final String payload, final int errorRes, final String label,
+      final GenerateCallback callback) {
     final String urlString = viewModel.getApiBaseUrl() + path;
     final String appId = viewModel.getActiveAppId();
     final String ingressSecret = viewModel.getActiveApiKey();
     // The selected instance signs or nothing does; never substitute the bundled credential.
     if (appId.isEmpty() || ingressSecret.isEmpty()) {
-      showOutcomeDialog("Error", getString(R.string.add_api_key_incomplete));
+      callback.onError(getString(R.string.add_api_key_incomplete));
       return;
     }
     if (!MainViewModel.isValidBase64(ingressSecret)) {
-      showOutcomeDialog("Error", getString(R.string.error_secret_base64));
+      callback.onError(getString(R.string.error_secret_base64));
       return;
     }
 
@@ -890,7 +1015,7 @@ public class MainActivity extends AppCompatActivity {
         Log.e(TAG, "Signing " + label + " request failed");
         runOnUiThread(() -> {
           if (!destroyed && !isFinishing() && generation == requestGeneration) {
-            showOutcomeDialog("Error", getString(R.string.error_sign_request));
+            callback.onError(getString(R.string.error_sign_request));
           }
         });
         return;
@@ -933,12 +1058,7 @@ public class MainActivity extends AppCompatActivity {
                   return;
                 }
                 acceptedCompletions++;
-                if (openInBrowser) {
-                  Log.i(TAG, "Opening browser");
-                  StashNative.getInstance().openBrowser(MainActivity.this, finalUrl);
-                } else {
-                  presentCard(finalUrl);
-                }
+                callback.onUrl(finalUrl);
               });
               return;
             }
@@ -956,10 +1076,109 @@ public class MainActivity extends AppCompatActivity {
       }
       runOnUiThread(() -> {
         if (!destroyed && !isFinishing() && generation == requestGeneration) {
-          showOutcomeDialog("Error", getString(errorRes));
+          callback.onError(getString(errorRes));
         }
       });
     });
+  }
+
+  // ---- Shop tab -------------------------------------------------------------------------------
+
+  /** Shows or hides the Shop over the test screens; the bottom navigation stays. */
+  private void showShop(boolean show) {
+    if (shopVisible == show || binding == null) {
+      return;
+    }
+    shopVisible = show;
+    shopView.setVisibility(show ? View.VISIBLE : View.GONE);
+    binding.appBarLayout.setVisibility(show ? View.GONE : View.VISIBLE);
+    binding.recyclerView.setVisibility(show ? View.GONE : View.VISIBLE);
+    if (show) {
+      shopView.refresh();
+      binding.callbackChipContainer.removeAllViews();
+    }
+    applyOrientationLock();
+    updateToolbarForScreen();
+    ViewCompat.requestApplyInsets(binding.getRoot());
+  }
+
+  /** Creates a checkout link for the product and opens it in the card or the browser. */
+  private void startShopPurchase(ShopCatalog.Product product) {
+    if (!shopVisible || shopRequestInFlight || StashNative.getInstance().isCurrentlyPresented()) {
+      return;
+    }
+    final boolean browser = shopInventory.browserCheckout();
+    final String payload = ShopCatalog.checkoutPayload(product, shopInventory.linkTestMode());
+    cancelPendingRequest();
+    shopRequestInFlight = true;
+    shopView.setBusy(product.id);
+    generate(CHECKOUT_PATH, payload, R.string.shop_failed_link, "shop checkout URL",
+        new GenerateCallback() {
+          @Override
+          public void onUrl(String url) {
+            shopRequestInFlight = false;
+            shopView.setBusy(null);
+            shopPending = product;
+            if (browser) {
+              StashNative.getInstance().openBrowser(MainActivity.this, url);
+            } else {
+              presentShopCard(url);
+            }
+          }
+
+          @Override
+          public void onError(String message) {
+            shopRequestInFlight = false;
+            shopView.setBusy(null);
+            shopPending = null;
+            activeDialog = ShopDialogs.showResult(MainActivity.this, false, product, null,
+                message);
+          }
+        });
+  }
+
+  /**
+   * Opens the card in portrait. When the shop is locked to landscape the SDK shows the card in
+   * its own portrait screen over a capture of the shop, and the game keeps its orientation.
+   */
+  private void presentShopCard(String url) {
+    if (isFinishing() || isDestroyed()) {
+      return;
+    }
+    StashNative.CardConfig config = new StashNative.CardConfig();
+    config.orientationPreference = StashNative.CardConfig.ORIENTATION_PORTRAIT;
+    StashNative.setBackdropBitmap(shopInventory.landscape()
+        ? SampleBackdropCapture.capture(getWindow().getDecorView())
+        : null);
+    StashNative.getInstance().openCard(this, url, config);
+  }
+
+  /**
+   * Shows the result of the pending shop purchase, granting its items on success. Returns false
+   * when no shop purchase is waiting, so the event goes to the test screens instead.
+   */
+  private boolean finishShopPurchase(boolean success, String message) {
+    ShopCatalog.Product product = shopPending;
+    if (product == null || binding == null) {
+      return false;
+    }
+    shopPending = null;
+    java.util.List<ShopCatalog.Grant> grants = success ? shopInventory.grant(product) : null;
+    shopView.refresh();
+    if (activeDialog != null && activeDialog.isShowing()) {
+      activeDialog.dismiss();
+    }
+    activeDialog = ShopDialogs.showResult(this, success, product, grants, message);
+    return true;
+  }
+
+  @Override
+  protected void onRestoreInstanceState(Bundle savedInstanceState) {
+    super.onRestoreInstanceState(savedInstanceState);
+    // The bottom navigation restores its selection without calling the listener.
+    if (binding != null && binding.bottomNav.getSelectedItemId() == R.id.tab_shop) {
+      showShop(true);
+    }
   }
 
   @Override

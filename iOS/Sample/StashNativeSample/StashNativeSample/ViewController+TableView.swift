@@ -113,6 +113,7 @@ extension ViewController: UITabBarDelegate {
         cancelGenerateRequest()
         currentTab = Tab(rawValue: item.tag) ?? .test
         applyHeader(for: currentTab)
+        updateShopVisibility()
         tableView.reloadData()
         tableView.setContentOffset(
             CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
@@ -129,6 +130,9 @@ extension ViewController: UITabBarDelegate {
             navigationItem.leftBarButtonItem = nil
         case .api:
             title = "Instances"
+            navigationItem.leftBarButtonItem = nil
+        case .shop:
+            title = nil
             navigationItem.leftBarButtonItem = nil
         }
         // Add + import/export belong to the Instances tab only (add sits at the trailing edge).

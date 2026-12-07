@@ -36,6 +36,40 @@
     <string name="tab_test">Test</string>
     <string name="tab_settings">Settings</string>
     <string name="tab_api">Instances</string>
+    <string name="tab_shop">Shop</string>
+
+    <!-- Shop tab: a mock game store that buys through real Stash checkout links. -->
+    <string name="shop_brand">Stash</string>
+    <string name="shop_gems">Gems</string>
+    <string name="shop_boosters">Boosters</string>
+    <string name="shop_settings">Shop settings</string>
+    <string name="shop_lock_portrait">Locked to portrait; switch to landscape</string>
+    <string name="shop_lock_landscape">Locked to landscape; switch to portrait</string>
+    <string name="shop_sdk_version">Stash Native SDK %1$s</string>
+    <string name="shop_settings_title">SETTINGS</string>
+    <string name="shop_checkout_mode">CHECKOUT MODE</string>
+    <string name="shop_mode_in_app">In-App Checkout</string>
+    <string name="shop_mode_in_app_detail">Show the checkout card in the game, in portrait.</string>
+    <string name="shop_mode_browser">Browser Checkout</string>
+    <string name="shop_mode_browser_detail">Show checkout in the in-game browser.</string>
+    <string name="shop_account">ACCOUNT</string>
+    <string name="shop_link_test">Link test mode</string>
+    <string name="shop_link_test_detail">Check out as the test_link account to try account linking.</string>
+    <string name="shop_save">SAVE</string>
+    <string name="shop_cancel">CANCEL</string>
+    <string name="shop_purchase_complete">PURCHASE COMPLETE!</string>
+    <string name="shop_payment_failed">PAYMENT FAILED</string>
+    <string name="shop_awesome">AWESOME!</string>
+    <string name="shop_try_again">TRY AGAIN</string>
+    <string name="shop_items_added">Items added to your inventory</string>
+    <string name="shop_item_delivered">%1$s delivered to your inventory</string>
+    <plurals name="shop_items_delivered">
+        <item quantity="one">%1$d item delivered to your inventory</item>
+        <item quantity="other">%1$d items delivered to your inventory</item>
+    </plurals>
+    <string name="shop_failed_generic">Something went wrong, please try again.</string>
+    <string name="shop_failed_network">Network error reaching the checkout page.</string>
+    <string name="shop_failed_link">Could not create a checkout link. Check the selected instance on the Instances tab.</string>
     <string name="section_api_keys">Instances</string>
     <string name="nav_add_api_key">Add Instance</string>
     <string name="api_key_production">Production</string>
