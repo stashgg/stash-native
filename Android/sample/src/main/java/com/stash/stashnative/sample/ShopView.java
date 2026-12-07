@@ -39,6 +39,8 @@ final class ShopView extends FrameLayout {
   private static final int BAR_COLOR = 0xFF1F1B2E;
   private static final int CHIP_COLOR = 0xFF13101F;
   private static final float CARD_ASPECT = 0.72f;
+  /** Smallest landscape card height; below it the row scrolls instead of shrinking further. */
+  private static final int MIN_CARD_HEIGHT_DP = 150;
 
   private final Listener listener;
   private final ShopInventory inventory;
@@ -49,6 +51,7 @@ final class ShopView extends FrameLayout {
   private final TextView boostersText;
   private final ImageView orientationIcon;
   private final LinearLayout grid;
+  private final TextView footnote;
   private final List<CardViews> cards = new ArrayList<>();
   private int topInset;
   private int columns;
@@ -123,7 +126,7 @@ final class ShopView extends FrameLayout {
     addView(topBar, new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-    TextView footnote = new TextView(context);
+    footnote = new TextView(context);
     footnote.setText(context.getString(R.string.shop_sdk_version, StashNative.getVersion()));
     footnote.setTextColor(0xFFEDE3FF);
     footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -180,12 +183,9 @@ final class ShopView extends FrameLayout {
   @Override
   protected void onSizeChanged(int w, int h, int oldw, int oldh) {
     super.onSizeChanged(w, h, oldw, oldh);
-    int wanted = w >= h ? ShopCatalog.PRODUCTS.size() : 2;
-    if (wanted != columns) {
-      columns = wanted;
-      // Rebuilding during layout must wait for the current pass to finish.
-      post(this::buildGrid);
-    }
+    columns = w >= h ? ShopCatalog.PRODUCTS.size() : 2;
+    // Card sizes depend on the height too. Rebuilding during layout must wait for this pass.
+    post(this::buildGrid);
   }
 
   private void buildGrid() {
@@ -199,10 +199,11 @@ final class ShopView extends FrameLayout {
     int cardWidth = (width - sidePadding * 2 - spacing * (columns - 1)) / columns;
     int cardHeight = (int) (cardWidth / CARD_ASPECT);
     if (wide) {
-      // One row in landscape: fit it between the bar and the footnote, centered.
-      int available = getHeight() - (topInset + dp(66) + dp(8)) - dp(48);
-      if (available > 0 && cardHeight > available) {
-        cardHeight = available;
+      // One row in landscape: fit it between the bar and the footnote, centered. On a very
+      // short screen keep the cards readable and let the row scroll clear of the footnote.
+      int available = getHeight() - (topInset + dp(66) + dp(8)) - footnoteClearance();
+      if (cardHeight > available) {
+        cardHeight = Math.max(available, dp(MIN_CARD_HEIGHT_DP));
         cardWidth = (int) (cardHeight * CARD_ASPECT);
         sidePadding = (width - cardWidth * columns - spacing * (columns - 1)) / 2;
         grid.setPadding(sidePadding, grid.getPaddingTop(), sidePadding, grid.getPaddingBottom());
@@ -233,7 +234,14 @@ final class ShopView extends FrameLayout {
   private void updateGridPadding() {
     // Content scrolls under the bar; start it just below the bar and stop above the footnote.
     int barHeight = topInset + dp(66);
-    grid.setPadding(grid.getPaddingLeft(), barHeight + dp(8), grid.getPaddingRight(), dp(48));
+    grid.setPadding(grid.getPaddingLeft(), barHeight + dp(8), grid.getPaddingRight(),
+        footnoteClearance());
+  }
+
+  /** Space the footnote takes at the bottom, with a gap above it; an estimate until measured. */
+  private int footnoteClearance() {
+    int height = footnote.getHeight() > 0 ? footnote.getHeight() : dp(26);
+    return height + ((LayoutParams) footnote.getLayoutParams()).bottomMargin + dp(8);
   }
 
   private View productCard(ShopCatalog.Product product) {
