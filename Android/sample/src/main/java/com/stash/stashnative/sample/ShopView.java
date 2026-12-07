@@ -5,7 +5,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -16,6 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.widget.TextViewCompat;
 import com.stash.stashnative.StashNative;
 import java.util.ArrayList;
 import java.util.List;
@@ -198,7 +198,7 @@ final class ShopView extends FrameLayout {
           Math.round(cardWidth), Math.round(cardHeight));
       params.leftMargin = Math.round(left + (i % columns) * (cardWidth + gap));
       params.topMargin = Math.round(gridTop + (i / columns) * (cardHeight + gap));
-      content.addView(productCard(ShopCatalog.PRODUCTS.get(i), cardWidth), params);
+      content.addView(productCard(ShopCatalog.PRODUCTS.get(i)), params);
     }
     // Scroll range: the grid plus the space under it down to the footnote's top edge.
     content.setMinimumHeight(Math.round(gridTop + gridHeight + (height - footnoteTop)
@@ -294,7 +294,7 @@ final class ShopView extends FrameLayout {
     addView(footnote, params);
   }
 
-  private View productCard(ShopCatalog.Product product, float cardWidth) {
+  private View productCard(ShopCatalog.Product product) {
     Context context = getContext();
     LinearLayout card = new LinearLayout(context);
     card.setOrientation(LinearLayout.VERTICAL);
@@ -305,9 +305,11 @@ final class ShopView extends FrameLayout {
     TextView name = label(product.name, Color.WHITE, 15, scale);
     name.setShadowLayer(px(2, scale), 0, px(1, scale), 0x88000000);
     name.setGravity(Gravity.CENTER);
-    name.setSingleLine(true);
-    name.setEllipsize(TextUtils.TruncateAt.END);
-    fitWidth(name, cardWidth - px(28, scale));
+    name.setMaxLines(1);
+    // Long names shrink to fit the card instead of being cut off.
+    TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(name,
+        Math.max(1, Math.round(px(9, scale))), Math.round(px(15, scale)), 1,
+        TypedValue.COMPLEX_UNIT_PX);
     card.addView(name, weighted(20));
 
     FrameLayout slot = new FrameLayout(context);
@@ -362,15 +364,6 @@ final class ShopView extends FrameLayout {
     text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(sizeDp, factor));
     text.setIncludeFontPadding(false);
     return text;
-  }
-
-  /** Shrinks the text, down to 70% of its size, until it fits {@code width} on one line. */
-  private static void fitWidth(TextView text, float width) {
-    float size = text.getTextSize();
-    float needed = text.getPaint().measureText(text.getText().toString());
-    if (needed > width && needed > 0) {
-      text.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * Math.max(0.7f, width / needed));
-    }
   }
 
   private static LinearLayout.LayoutParams weighted(float weight) {
