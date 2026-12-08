@@ -1,12 +1,13 @@
-// Win32 surface: dimmed layered backdrop over the host client area, rounded card with a native
-// trust header (lock, host, close button) painted by the game process so the page cannot forge
-// it, a spinner until the page loads, click-outside / Esc / close to dismiss, host-resize
-// tracking. Or a standalone top-level window for editor play mode.
+// Win32 surface: a dimmed layered backdrop over the host client area with the card on it. The
+// card is the web content with rounded corners, at the resting or expanded height from the shared
+// geometry, with a spinner until the page loads. Esc and a click on the backdrop ask the session
+// to dismiss; host resizes are tracked. Or a standalone top-level window for editor play mode.
 
 #include "StashNativeCardPrivate.hpp"
 
 #include <windowsx.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "StashDesktopTheme.h"
@@ -21,12 +22,10 @@ static const wchar_t *kClassCard = L"StashNativeDesktopCard";
 static const wchar_t *kClassSpinner = L"StashNativeDesktopSpinner";
 static const wchar_t *kClassStandalone = L"StashNativeDesktopStandalone";
 
-static const int kHeaderHeightPt = 36;
 static const int kCornerRadiusPt = 14;
 static const int kSpinnerSizePt = 44;
-static const int kCloseButtonPt = 26;
 static const int kBackdropTargetAlpha = 102;  // 40% black: dim enough to separate the card from the game, light enough to keep it visible
-static const int kIdCloseButton = 100;
+static const DWORD kResizeMs = 220;
 
 bool Presenter::classesRegistered_ = false;
 
@@ -42,9 +41,10 @@ static COLORREF colorFromArgb(uint32_t argb) {
     return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
 }
 
-static COLORREF blend(COLORREF base, COLORREF over, double amount) {
-    auto mix = [amount](int a, int b) { return static_cast<int>(a + (b - a) * amount); };
-    return RGB(mix(GetRValue(base), GetRValue(over)), mix(GetGValue(base), GetGValue(over)), mix(GetBValue(base), GetBValue(over)));
+// The system's "Show animations in Windows" setting, as Reduce Motion on macOS.
+static bool animationsEnabled() {
+    BOOL enabled = TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) || enabled;
 }
 
 // -- Window procedures ----------------------------------------------------------------------
@@ -75,6 +75,10 @@ static LRESULT CALLBACK BackdropProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 presenter.onFadeTick(hwnd);
                 return 0;
             }
+            if (wParam == TIMER_RESIZE) {
+                presenter.onResizeTick(hwnd);
+                return 0;
+            }
             break;
         case WM_ERASEBKGND:
             return 1;
@@ -97,20 +101,6 @@ static LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_PAINT:
             presenter.paintCard(hwnd);
             return 0;
-        case WM_DRAWITEM: {
-            const DRAWITEMSTRUCT *item = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
-            if (item->CtlID == kIdCloseButton) {
-                presenter.drawCloseButton(item);
-                return TRUE;
-            }
-            break;
-        }
-        case WM_COMMAND:
-            if (LOWORD(wParam) == kIdCloseButton) {
-                Core::instance().requestUserDismiss();
-                return 0;
-            }
-            break;
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
                 Core::instance().requestUserDismiss();
@@ -228,19 +218,19 @@ HWND Presenter::webViewParent() const {
     return card_ != nullptr ? card_ : standalone_;
 }
 
-Presenter::Metrics Presenter::computeMetrics() const {
+Presenter::Metrics Presenter::computeMetrics(int heightOverride) const {
     Metrics m = {};
     GetClientRect(host_, &m.client);
     m.scale = dpiScale(host_);
     double clientW = m.client.right - m.client.left;
     double clientH = m.client.bottom - m.client.top;
-    SurfaceSize size = resolveSurfaceSize(config_, clientW / m.scale, clientH / m.scale);
-    int w = static_cast<int>(std::floor(size.width * m.scale));
-    int h = static_cast<int>(std::floor(size.height * m.scale));
+    CardGeometry g = resolveCardGeometry(config_, clientW / m.scale, clientH / m.scale);
+    int w = static_cast<int>(std::floor(g.width * m.scale));
+    int h = heightOverride >= 0 ? heightOverride
+                                : static_cast<int>(std::floor((expanded_ ? g.expandedHeight : g.restingHeight) * m.scale));
     int x = static_cast<int>((clientW - w) / 2);
     int y = static_cast<int>((clientH - h) / 2);
     m.card = {x, y, x + w, y + h};
-    m.headerHeight = static_cast<int>(kHeaderHeightPt * m.scale);
     return m;
 }
 
@@ -248,11 +238,8 @@ RECT Presenter::webViewBounds() const {
     RECT rc = {};
     if (standalone_ != nullptr) {
         GetClientRect(standalone_, &rc);
-        return rc;
-    }
-    if (card_ != nullptr) {
+    } else if (card_ != nullptr) {
         GetClientRect(card_, &rc);
-        rc.top = static_cast<int>(kHeaderHeightPt * dpiScale(card_));
     }
     return rc;
 }
@@ -273,6 +260,59 @@ void Presenter::applyBackdropRegion(const Metrics &m) {
     SetWindowRgn(backdrop_, region, TRUE);
 }
 
+// Moves and rounds the card, re-cuts the backdrop and centres the spinner; the WebView2 controller
+// follows through applyBounds, so the page and its state stay.
+void Presenter::applyCardRect(const Metrics &m) {
+    int w = m.card.right - m.card.left;
+    int h = m.card.bottom - m.card.top;
+    int radius = static_cast<int>(kCornerRadiusPt * m.scale);
+    MoveWindow(card_, m.card.left, m.card.top, w, h, TRUE);
+    SetWindowRgn(card_, CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius), TRUE);
+    if (spinner_ != nullptr) {
+        int spin = static_cast<int>(kSpinnerSizePt * m.scale);
+        MoveWindow(spinner_, (w - spin) / 2, (h - spin) / 2, spin, spin, TRUE);
+    }
+    applyBackdropRegion(m);
+    lastCard_ = m.card;
+    webview::applyBounds();
+}
+
+// The standalone window: the card within the work area of its monitor, centred on the window's
+// current centre (or on the monitor when it is first shown).
+RECT Presenter::standaloneFrame(bool keepCenter) const {
+    HMONITOR monitor = keepCenter && standalone_ != nullptr ? MonitorFromWindow(standalone_, MONITOR_DEFAULTTONEAREST)
+                                                           : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info = {};
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(monitor, &info);
+    RECT work = info.rcWork;
+    double scale = standalone_ != nullptr ? dpiScale(standalone_) : dpiScale(nullptr);
+    const DWORD style = WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX;
+    RECT chrome = {};
+    const UINT dpi = static_cast<UINT>(std::lround(scale * 96.0));
+    AdjustWindowRectExForDpi(&chrome, style, FALSE, 0, dpi);
+    const int chromeWidth = chrome.right - chrome.left;
+    const int chromeHeight = chrome.bottom - chrome.top;
+    CardGeometry g = resolveCardGeometry(config_, (work.right - work.left - chromeWidth) / scale,
+                                         (work.bottom - work.top - chromeHeight) / scale);
+    RECT frame = {0, 0, static_cast<int>(g.width * scale),
+                  static_cast<int>((expanded_ ? g.expandedHeight : g.restingHeight) * scale)};
+    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
+    int fw = frame.right - frame.left;
+    int fh = frame.bottom - frame.top;
+    int cx = (work.left + work.right) / 2;
+    int cy = (work.top + work.bottom) / 2;
+    if (keepCenter && standalone_ != nullptr) {
+        RECT current;
+        GetWindowRect(standalone_, &current);
+        cx = (current.left + current.right) / 2;
+        cy = (current.top + current.bottom) / 2;
+    }
+    int x = std::max<int>(work.left, std::min<int>(cx - fw / 2, work.right - fw));
+    int y = std::max<int>(work.top, std::min<int>(cy - fh / 2, work.bottom - fh));
+    return RECT{x, y, x + fw, y + fh};
+}
+
 bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t cardArgb) {
     teardown();
     if (host == nullptr || !IsWindow(host)) {
@@ -280,9 +320,12 @@ bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t
     }
     registerClasses();
     host_ = host;
+    previousFocus_ = GetFocus();
     config_ = config;
     cardArgb_ = cardArgb;
-    dark_ = theme::isDarkColor(cardArgb);
+    dark_ = cardArgb == theme::kDarkBackgroundArgb;
+    expanded_ = false;
+    animating_ = false;
     hidden_ = false;
 
     // Child overlays need the host to clip them out of its own drawing. Only the one bit is
@@ -297,32 +340,37 @@ bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t
     int clientW = m.client.right - m.client.left;
     int clientH = m.client.bottom - m.client.top;
     HINSTANCE module = core_.moduleInstance();
-
-    backdrop_ = CreateWindowExW(WS_EX_LAYERED, kClassBackdrop, L"", WS_CHILD | WS_VISIBLE, 0, 0, clientW, clientH,
-                                host_, nullptr, module, nullptr);
-    backdropAlpha_ = 0;
-    SetLayeredWindowAttributes(backdrop_, 0, 0, LWA_ALPHA);
-    SetTimer(backdrop_, TIMER_FADE, 16, nullptr);
-    SetTimer(backdrop_, TIMER_LAYOUT, 250, nullptr);
-
     int w = m.card.right - m.card.left;
     int h = m.card.bottom - m.card.top;
-    int radius = static_cast<int>(kCornerRadiusPt * m.scale);
-    card_ = CreateWindowExW(0, kClassCard, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, m.card.left, m.card.top, w, h,
-                            host_, nullptr, module, nullptr);
-    SetWindowRgn(card_, CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius), TRUE);
-
-    bool dismissable = config.allowDismiss;
-    if (dismissable) {
-        int btn = static_cast<int>(kCloseButtonPt * m.scale);
-        closeButton_ = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                       w - btn - static_cast<int>(8 * m.scale), (m.headerHeight - btn) / 2, btn, btn, card_,
-                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCloseButton)), module, nullptr);
-    }
-
     int spin = static_cast<int>(kSpinnerSizePt * m.scale);
-    spinner_ = CreateWindowExW(0, kClassSpinner, L"", WS_CHILD, (w - spin) / 2, m.headerHeight + (h - m.headerHeight - spin) / 2,
-                               spin, spin, card_, nullptr, module, nullptr);
+
+    // A layered child window needs Windows 8 in the executable's manifest; without it, or out of
+    // window resources, creation fails and the open falls back to the standalone window.
+    backdrop_ = CreateWindowExW(WS_EX_LAYERED, kClassBackdrop, L"", WS_CHILD | WS_VISIBLE, 0, 0, clientW, clientH,
+                                host_, nullptr, module, nullptr);
+    card_ = backdrop_ != nullptr ? CreateWindowExW(0, kClassCard, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, m.card.left,
+                                                   m.card.top, w, h, host_, nullptr, module, nullptr)
+                                 : nullptr;
+    spinner_ = card_ != nullptr ? CreateWindowExW(0, kClassSpinner, L"", WS_CHILD, (w - spin) / 2, (h - spin) / 2, spin, spin,
+                                                  card_, nullptr, module, nullptr)
+                                : nullptr;
+    if (backdrop_ == nullptr || card_ == nullptr || spinner_ == nullptr) {
+        debugLog("attached card windows could not be created (error %lu)", GetLastError());
+        live_ = true;
+        teardown();
+        return false;
+    }
+    backdropAlpha_ = 0;
+    SetLayeredWindowAttributes(backdrop_, 0, 0, LWA_ALPHA);
+    if (animationsEnabled()) {
+        SetTimer(backdrop_, TIMER_FADE, 16, nullptr);
+    } else {
+        backdropAlpha_ = kBackdropTargetAlpha;
+        SetLayeredWindowAttributes(backdrop_, 0, static_cast<BYTE>(backdropAlpha_), LWA_ALPHA);
+    }
+    SetTimer(backdrop_, TIMER_LAYOUT, 250, nullptr);
+    int radius = static_cast<int>(kCornerRadiusPt * m.scale);
+    SetWindowRgn(card_, CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius), TRUE);
 
     // The overlay must sit above any pre-existing child windows of the host. A bare game window has
     // none, so a freshly created child was already on top there; but an embedding host (or this
@@ -338,57 +386,108 @@ bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t
     live_ = true;
     // Keyboard input belongs to the checkout from this moment, not once the asynchronous
     // WebView2 controller has been created and moved focus; the game's focus comes back on hide.
-    previousFocus_ = GetFocus();
     SetFocus(card_);
     setLoading(true);
     return true;
 }
 
-void Presenter::presentStandalone(const SurfaceConfig &config, uint32_t cardArgb) {
+bool Presenter::presentStandalone(const SurfaceConfig &config, uint32_t cardArgb) {
     teardown();
     registerClasses();
     config_ = config;
     cardArgb_ = cardArgb;
-    dark_ = theme::isDarkColor(cardArgb);
+    dark_ = cardArgb == theme::kDarkBackgroundArgb;
+    expanded_ = false;
+    animating_ = false;
     hidden_ = false;
 
-    double scale = dpiScale(nullptr);
-    SurfaceSize size = resolveSurfaceSize(config, 0, 0);
-    RECT frame = {0, 0, static_cast<int>(size.width * scale), static_cast<int>(size.height * scale)};
-    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
-    int fw = frame.right - frame.left;
-    int fh = frame.bottom - frame.top;
-    int x = (GetSystemMetrics(SM_CXSCREEN) - fw) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - fh) / 2;
-    standalone_ = CreateWindowExW(0, kClassStandalone, L"Stash Checkout", WS_OVERLAPPEDWINDOW, x, y, fw, fh, nullptr, nullptr,
-                                  core_.moduleInstance(), nullptr);
+    RECT frame = standaloneFrame(false);
+    standalone_ = CreateWindowExW(0, kClassStandalone, L"Stash Checkout", WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
+                                  frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, nullptr,
+                                  nullptr, core_.moduleInstance(), nullptr);
+    if (standalone_ == nullptr) {
+        debugLog("standalone checkout window could not be created (error %lu)", GetLastError());
+        return false;
+    }
     if (!config.allowDismiss) {
         EnableMenuItem(GetSystemMenu(standalone_, FALSE), SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
     }
-    ShowWindow(standalone_, SW_SHOW);
-    SetForegroundWindow(standalone_);
-
     RECT client;
     GetClientRect(standalone_, &client);
+    double scale = dpiScale(standalone_);
     int spin = static_cast<int>(kSpinnerSizePt * scale);
     spinner_ = CreateWindowExW(0, kClassSpinner, L"", WS_CHILD, (client.right - spin) / 2, (client.bottom - spin) / 2, spin, spin,
                                standalone_, nullptr, core_.moduleInstance(), nullptr);
+    if (spinner_ == nullptr) {
+        debugLog("checkout spinner could not be created (error %lu)", GetLastError());
+        live_ = true;
+        teardown();
+        return false;
+    }
+    previousFocus_ = GetFocus();
+    if (previousFocus_ == nullptr) {
+        previousFocus_ = GetForegroundWindow();
+    }
+    ShowWindow(standalone_, SW_SHOW);
+    SetForegroundWindow(standalone_);
     live_ = true;
     setLoading(true);
+    return true;
 }
 
-void Presenter::updateTrustHeader(const std::string &url) {
-    headerScheme_ = url::scheme(url);
-    headerHost_ = url::host(url);
-    if (card_ != nullptr) {
-        InvalidateRect(card_, nullptr, FALSE);
+void Presenter::pageUrlChanged(const std::string &url) {
+    if (standalone_ == nullptr) {
+        return;
     }
+    std::string host = url::scheme(url) == "https" ? url::host(url) : std::string();
+    SetWindowTextW(standalone_, widen(host.empty() ? std::string("Stash Checkout") : host).c_str());
+}
+
+void Presenter::setExpanded(bool expanded) {
+    if (!live_ || hidden_ || expanded_ == expanded) {
+        return;
+    }
+    expanded_ = expanded;
     if (standalone_ != nullptr) {
-        std::string title = headerScheme_ == "file" ? std::string("Local checkout (file)")
-                            : !headerHost_.empty()  ? headerHost_
-                                                    : std::string("Stash Checkout");
-        SetWindowTextW(standalone_, widen(title).c_str());
+        RECT frame = standaloneFrame(true);
+        SetWindowPos(standalone_, nullptr, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
     }
+    if (card_ == nullptr || host_ == nullptr) {
+        return;
+    }
+    Metrics target = computeMetrics();
+    int targetHeight = target.card.bottom - target.card.top;
+    if (!animationsEnabled()) {
+        animating_ = false;
+        applyCardRect(target);
+        return;
+    }
+    animFromHeight_ = lastCard_.bottom - lastCard_.top;
+    animToHeight_ = targetHeight;
+    animStart_ = GetTickCount();
+    animating_ = true;
+    SetTimer(backdrop_, TIMER_RESIZE, 16, nullptr);
+}
+
+void Presenter::onResizeTick(HWND hwnd) {
+    if (!animating_ || card_ == nullptr || host_ == nullptr) {
+        KillTimer(hwnd, TIMER_RESIZE);
+        animating_ = false;
+        return;
+    }
+    double t = static_cast<double>(GetTickCount() - animStart_) / kResizeMs;
+    if (t >= 1.0) {
+        KillTimer(hwnd, TIMER_RESIZE);
+        animating_ = false;
+        applyCardRect(computeMetrics());
+        return;
+    }
+    // Ease in and out, like the macOS card.
+    double eased = t < 0.5 ? 2 * t * t : 1 - std::pow(-2 * t + 2, 2) / 2;
+    int height = animFromHeight_ + static_cast<int>((animToHeight_ - animFromHeight_) * eased);
+    applyCardRect(computeMetrics(height));
 }
 
 void Presenter::setLoading(bool loading) {
@@ -405,8 +504,8 @@ void Presenter::setLoading(bool loading) {
 }
 
 // Host-resize tracking. Recomputes the card from the live client rect and re-cuts the backdrop;
-// the caller re-applies the WebView2 bounds when the card rect changed (the exclusive-to-
-// borderless switch changes size and DPI at once, which is where the header used to vanish).
+// the WebView2 bounds follow when the card rect changed (the exclusive-to-borderless switch
+// changes size and DPI at once).
 bool Presenter::layout() {
     if (!live_ || hidden_ || host_ == nullptr || card_ == nullptr) {
         return false;
@@ -419,6 +518,9 @@ bool Presenter::layout() {
     // Keep the overlay above the host's other children even if something reordered them after present.
     SetWindowPos(card_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SetWindowPos(backdrop_, card_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (animating_) {
+        return false;
+    }
     Metrics m = computeMetrics();
     int clientW = m.client.right - m.client.left;
     int clientH = m.client.bottom - m.client.top;
@@ -428,23 +530,8 @@ bool Presenter::layout() {
     }
     lastClientWidth_ = clientW;
     lastClientHeight_ = clientH;
-    lastCard_ = m.card;
-
     MoveWindow(backdrop_, 0, 0, clientW, clientH, TRUE);
-    int w = m.card.right - m.card.left;
-    int h = m.card.bottom - m.card.top;
-    int radius = static_cast<int>(kCornerRadiusPt * m.scale);
-    MoveWindow(card_, m.card.left, m.card.top, w, h, TRUE);
-    SetWindowRgn(card_, CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius), TRUE);
-    if (closeButton_ != nullptr) {
-        int btn = static_cast<int>(kCloseButtonPt * m.scale);
-        MoveWindow(closeButton_, w - btn - static_cast<int>(8 * m.scale), (m.headerHeight - btn) / 2, btn, btn, TRUE);
-    }
-    if (spinner_ != nullptr) {
-        int spin = static_cast<int>(kSpinnerSizePt * m.scale);
-        MoveWindow(spinner_, (w - spin) / 2, m.headerHeight + (h - m.headerHeight - spin) / 2, spin, spin, TRUE);
-    }
-    applyBackdropRegion(m);
+    applyCardRect(m);
     InvalidateRect(card_, nullptr, TRUE);
     return true;
 }
@@ -480,14 +567,21 @@ void Presenter::hide() {
     if (card_ != nullptr) {
         ShowWindow(card_, SW_HIDE);
     }
-    if (standalone_ != nullptr) {
+    bool standalone = standalone_ != nullptr;
+    if (standalone) {
         ShowWindow(standalone_, SW_HIDE);
     }
-    // Give focus (and keyboard input) back to whatever had it before the overlay, else the host.
+    // Give focus (and keyboard input) back to whatever had it before the overlay, else the host;
+    // after the standalone window, the window that was in front before it.
     HWND focusTarget = (previousFocus_ != nullptr && IsWindow(previousFocus_)) ? previousFocus_ : host_;
     previousFocus_ = nullptr;
     if (focusTarget != nullptr && IsWindow(focusTarget)) {
-        SetFocus(focusTarget);
+        if (standalone) {
+            SetForegroundWindow(GetAncestor(focusTarget, GA_ROOT));
+            SetFocus(focusTarget);
+        } else {
+            SetFocus(focusTarget);
+        }
     }
     if (host_ != nullptr && IsWindow(host_)) {
         InvalidateRect(host_, nullptr, TRUE);
@@ -501,10 +595,6 @@ void Presenter::destroyWindows() {
         DestroyWindow(spinner_);
         spinner_ = nullptr;
     }
-    if (closeButton_ != nullptr) {
-        DestroyWindow(closeButton_);
-        closeButton_ = nullptr;
-    }
     if (card_ != nullptr) {
         DestroyWindow(card_);
         card_ = nullptr;
@@ -512,6 +602,7 @@ void Presenter::destroyWindows() {
     if (backdrop_ != nullptr) {
         KillTimer(backdrop_, TIMER_LAYOUT);
         KillTimer(backdrop_, TIMER_FADE);
+        KillTimer(backdrop_, TIMER_RESIZE);
         DestroyWindow(backdrop_);
         backdrop_ = nullptr;
     }
@@ -537,8 +628,8 @@ void Presenter::teardown() {
     previousFocus_ = nullptr;
     live_ = false;
     hidden_ = false;
-    headerHost_.clear();
-    headerScheme_.clear();
+    expanded_ = false;
+    animating_ = false;
 }
 
 // -- Painting -------------------------------------------------------------------------------
@@ -560,59 +651,6 @@ void Presenter::onSpinnerTick(HWND hwnd) {
     SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-// Lock glyph drawn with GDI so it renders identically everywhere; the row is native chrome.
-void Presenter::drawTrustHeader(HDC dc, int width, int headerHeight, double scale) {
-    COLORREF card = colorFromArgb(cardArgb_);
-    COLORREF headerBg = blend(card, dark_ ? RGB(255, 255, 255) : RGB(0, 0, 0), dark_ ? 0.07 : 0.05);
-    COLORREF text = dark_ ? RGB(190, 196, 206) : RGB(80, 84, 92);
-    COLORREF lockGreen = RGB(74, 222, 128);
-
-    RECT header = {0, 0, width, headerHeight};
-    HBRUSH bg = CreateSolidBrush(headerBg);
-    FillRect(dc, &header, bg);
-    DeleteObject(bg);
-
-    int pad = static_cast<int>(14 * scale);
-    int lockW = 0;
-    if (headerScheme_ == "https") {
-        int bodyW = static_cast<int>(10 * scale);
-        int bodyH = static_cast<int>(7 * scale);
-        int cx = pad + bodyW / 2;
-        int bodyTop = headerHeight / 2;
-        HBRUSH lockBrush = CreateSolidBrush(lockGreen);
-        HPEN lockPen = CreatePen(PS_SOLID, static_cast<int>(1.6 * scale) < 1 ? 1 : static_cast<int>(1.6 * scale), lockGreen);
-        HGDIOBJ oldBrush = SelectObject(dc, lockBrush);
-        HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-        RoundRect(dc, pad, bodyTop, pad + bodyW, bodyTop + bodyH, static_cast<int>(3 * scale), static_cast<int>(3 * scale));
-        SelectObject(dc, lockPen);
-        SelectObject(dc, GetStockObject(NULL_BRUSH));
-        int shackle = static_cast<int>(3 * scale);
-        Arc(dc, cx - shackle, bodyTop - shackle * 2, cx + shackle, bodyTop + shackle, cx + shackle, bodyTop, cx - shackle, bodyTop);
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
-        DeleteObject(lockBrush);
-        DeleteObject(lockPen);
-        lockW = bodyW + static_cast<int>(7 * scale);
-    }
-
-    std::string label;
-    if (headerScheme_ == "file") {
-        label = "Local checkout (file)";
-    } else if (!headerHost_.empty()) {
-        label = headerHost_;
-    }
-    HFONT font = CreateFontW(-static_cast<int>(12 * scale), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    HGDIOBJ oldFont = SelectObject(dc, font);
-    SetTextColor(dc, text);
-    SetBkMode(dc, TRANSPARENT);
-    RECT textRect = {pad + lockW, 0, width - static_cast<int>(48 * scale), headerHeight};
-    std::wstring wide = widen(label);
-    DrawTextW(dc, wide.c_str(), -1, &textRect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    SelectObject(dc, oldFont);
-    DeleteObject(font);
-}
-
 void Presenter::paintCard(HWND hwnd) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hwnd, &ps);
@@ -621,30 +659,7 @@ void Presenter::paintCard(HWND hwnd) {
     HBRUSH bg = CreateSolidBrush(colorFromArgb(cardArgb_));
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
-    double scale = dpiScale(hwnd);
-    drawTrustHeader(dc, rc.right - rc.left, static_cast<int>(kHeaderHeightPt * scale), scale);
     EndPaint(hwnd, &ps);
-}
-
-void Presenter::drawCloseButton(const DRAWITEMSTRUCT *item) {
-    COLORREF card = colorFromArgb(cardArgb_);
-    bool pressed = (item->itemState & ODS_SELECTED) != 0;
-    COLORREF bg = blend(card, dark_ ? RGB(255, 255, 255) : RGB(0, 0, 0), pressed ? 0.22 : 0.12);
-    COLORREF fg = dark_ ? RGB(220, 224, 230) : RGB(60, 64, 72);
-    HBRUSH brush = CreateSolidBrush(bg);
-    FillRect(item->hDC, &item->rcItem, brush);
-    DeleteObject(brush);
-    // An X from two strokes, no glyph font dependency.
-    double scale = dpiScale(item->hwndItem);
-    int inset = static_cast<int>(8 * scale);
-    HPEN pen = CreatePen(PS_SOLID, static_cast<int>(1.5 * scale) < 1 ? 1 : static_cast<int>(1.5 * scale), fg);
-    HGDIOBJ oldPen = SelectObject(item->hDC, pen);
-    MoveToEx(item->hDC, item->rcItem.left + inset, item->rcItem.top + inset, nullptr);
-    LineTo(item->hDC, item->rcItem.right - inset, item->rcItem.bottom - inset);
-    MoveToEx(item->hDC, item->rcItem.right - inset, item->rcItem.top + inset, nullptr);
-    LineTo(item->hDC, item->rcItem.left + inset, item->rcItem.bottom - inset);
-    SelectObject(item->hDC, oldPen);
-    DeleteObject(pen);
 }
 
 void Presenter::paintSpinner(HWND hwnd) {

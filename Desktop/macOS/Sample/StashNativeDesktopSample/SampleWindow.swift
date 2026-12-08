@@ -1,268 +1,184 @@
-//
-//  SampleWindow.swift
-//  StashNativeDesktopSample
-//
-//  One window: credentials, checkout URL and the two presentation modes (card, browser), options, and the
-//  event log. The window is also the host window the card is presented over.
-//
-
 import AppKit
+import WebKit
 import StashNativeDesktop
 
-final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate {
-    private let appIdField = NSTextField()
-    private let secretField = NSSecureTextField()
-    private let environmentPopup = NSPopUpButton()
-    private let urlField = NSTextField()
-    private let autoCloseCheck = NSButton(checkboxWithTitle: "autoClose", target: nil, action: nil)
-    private let allowDismissCheck = NSButton(checkboxWithTitle: "allowDismiss", target: nil, action: nil)
-    private let windowCheck = NSButton(checkboxWithTitle: "Window presentation", target: nil, action: nil)
-    private let inspectableCheck = NSButton(checkboxWithTitle: "Inspectable webview", target: nil, action: nil)
-    private let backgroundField = NSTextField()
-    private let widthField = NSTextField()
-    private let heightField = NSTextField()
-    private let statusLabel = NSTextField(labelWithString: "Ready")
-    private let logView = NSTextView()
+final class SampleWindow: NSWindow, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
+    private var webView: WKWebView?
+    private var uiURL: URL?
+    private var request: URLSessionDataTask?
+    private var requestGeneration = 0
 
     init() {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
-                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                   backing: .buffered, defer: false)
-        title = "Stash Native Desktop Sample \(StashNativeCard.sdkVersion())"
-        minSize = NSSize(width: 560, height: 600)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        title = "Stash Native SDK · \(StashNative.getVersion())"
+        minSize = NSSize(width: 520, height: 560)
+        isReleasedWhenClosed = false
+        delegate = self
         center()
-        buildContent()
-        StashNativeCard.sharedInstance().delegate = self
-        EventLog.shared.onEvent = { [weak self] entry in
-            self?.appendLog("event \(entry.summary)")
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "stashSample")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = self
+        view.autoresizingMask = [.width, .height]
+        contentView = view
+        webView = view
+        let packaged = Bundle.main.resourceURL?.appendingPathComponent("sample-ui/index.html")
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../shared/sample-ui/index.html").standardized
+        uiURL = packaged.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? source
+        if let page = uiURL { view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        EventLog.shared.onUIEvent = { [weak self] entry in
+            self?.send(["type": "event", "event": entry.type, "summary": entry.summary,
+                        "presented": StashNative.sharedInstance().isCurrentlyPresented])
         }
     }
 
-    // MARK: - Layout
-
-    private func labeled(_ title: String, _ view: NSView) -> NSStackView {
-        let label = NSTextField(labelWithString: title)
-        label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 110).isActive = true
-        let row = NSStackView(views: [label, view])
-        row.orientation = .horizontal
-        row.spacing = 8
-        return row
+    func windowWillClose(_ notification: Notification) {
+        requestGeneration += 1
+        request?.cancel()
+        EventLog.shared.onUIEvent = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "stashSample")
+        StashNative.sharedInstance().shutdown()
     }
 
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        let btn = NSButton(title: title, target: self, action: action)
-        btn.bezelStyle = .rounded
-        return btn
+    private func send(_ message: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.stashSampleReceive(\(json))", completionHandler: nil)
     }
 
-    private func configureFields() {
-        appIdField.placeholderString = "App ID"
-        appIdField.stringValue = SampleSettings.appId
-        appIdField.delegate = self
-        secretField.placeholderString = "Ingress secret (as issued by Studio)"
-        secretField.stringValue = SampleSettings.ingressSecret
-        secretField.delegate = self
-        for env in StashEnvironment.allCases {
-            environmentPopup.addItem(withTitle: env.title)
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard navigationAction.targetFrame?.isMainFrame == true,
+              navigationAction.request.url?.standardizedFileURL == uiURL?.standardizedFileURL else {
+            decisionHandler(.cancel)
+            return
         }
-        environmentPopup.selectItem(at: StashEnvironment.allCases.firstIndex(of: SampleSettings.environment) ?? 0)
-        environmentPopup.target = self
-        environmentPopup.action = #selector(settingsChanged)
-        urlField.placeholderString = "https://checkout.stash.gg/pay/..."
-        urlField.stringValue = SampleSettings.lastUrl
-        urlField.delegate = self
-        backgroundField.placeholderString = "#1e1e1e (optional)"
-        widthField.placeholderString = "default 480"
-        heightField.placeholderString = "default 720"
-        autoCloseCheck.state = .on
-        allowDismissCheck.state = .on
-        inspectableCheck.target = self
-        inspectableCheck.action = #selector(inspectableChanged)
-        statusLabel.font = NSFont.boldSystemFont(ofSize: 12)
+        decisionHandler(.allow)
     }
 
-    private func horizontalRow(_ views: [NSView]) -> NSStackView {
-        let row = NSStackView(views: views)
-        row.orientation = .horizontal
-        return row
-    }
-
-    private func makeLogScrollView() -> NSScrollView {
-        logView.isEditable = false
-        logView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        logView.autoresizingMask = [.width]
-        let scroll = NSScrollView()
-        scroll.documentView = logView
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-        return scroll
-    }
-
-    private func buildContent() {
-        configureFields()
-        let scroll = makeLogScrollView()
-        let stack = NSStackView(views: [
-            labeled("App ID", appIdField),
-            labeled("Ingress secret", secretField),
-            labeled("Environment", environmentPopup),
-            button("Generate Checkout URL", #selector(generateUrl)),
-            labeled("Checkout URL", urlField),
-            horizontalRow([button("Open Card", #selector(openCard)),
-                           button("Open Browser", #selector(openBrowser)),
-                           button("Dismiss", #selector(dismissCard))]),
-            horizontalRow([button("Hosted Test Page", #selector(openHostedPage)),
-                           button("Validation Matrix", #selector(openMatrixPage)),
-                           button("Clear Log", #selector(clearLog))]),
-            horizontalRow([autoCloseCheck, allowDismissCheck, windowCheck, inspectableCheck]),
-            labeled("Background", backgroundField),
-            horizontalRow([labeled("Width", widthField), labeled("Height", heightField)]),
-            statusLabel,
-            scroll
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        guard let content = contentView else { return }
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16),
-            urlField.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16),
-            appIdField.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16),
-            secretField.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16)
-        ])
-    }
-
-    // MARK: - Actions
-
-    func controlTextDidChange(_ obj: Notification) {
-        settingsChanged()
-    }
-
-    @objc private func settingsChanged() {
-        SampleSettings.appId = appIdField.stringValue
-        SampleSettings.ingressSecret = secretField.stringValue
-        SampleSettings.environment = StashEnvironment.allCases[max(0, environmentPopup.indexOfSelectedItem)]
-        SampleSettings.lastUrl = urlField.stringValue
-    }
-
-    @objc private func inspectableChanged() {
-        StashNativeCard.setInspectableWebViewsEnabled(inspectableCheck.state == .on)
-    }
-
-    private var configJSON: String {
-        var fields = ["\"autoClose\":\(autoCloseCheck.state == .on)",
-                      "\"allowDismiss\":\(allowDismissCheck.state == .on)",
-                      "\"presentation\":\"\(windowCheck.state == .on ? "window" : "attached")\""]
-        let background = backgroundField.stringValue.trimmingCharacters(in: .whitespaces)
-        if !background.isEmpty {
-            fields.append("\"backgroundColor\":\"\(background)\"")
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.webView === webView,
+              message.frameInfo.request.url?.standardizedFileURL == uiURL?.standardizedFileURL,
+              let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        switch action {
+        case "ready": boot()
+        case "ui-ready": uiReady()
+        case "save": persist(body)
+        case "generate": generate(body)
+        case "cancel": requestGeneration += 1; request?.cancel(); request = nil
+        case "copy": copy(body)
+        case "clear": EventLog.shared.clear()
+        default: presentation(action, body: body)
         }
-        if let width = Double(widthField.stringValue), width.isFinite, width > 0 {
-            fields.append("\"width\":\(width)")
-        }
-        if let height = Double(heightField.stringValue), height.isFinite, height > 0 {
-            fields.append("\"height\":\(height)")
-        }
-        return "{" + fields.joined(separator: ",") + "}"
     }
 
-    private func localConfigJSON() -> String {
-        String(configJSON.dropLast()) + ",\"allowFileUrls\":true}"
+    private func uiReady() {
+        if let tab = argumentValue("-stash-tab") {
+            let encoded = Self.jsonString(tab)
+            webView?.evaluateJavaScript("document.querySelector('[data-tab=' + \(encoded) + ']').click()")
+        }
+        if CommandLine.arguments.contains("-stash-ui-proof") { runUIProof() }
     }
 
-    @objc private func generateUrl() {
-        setStatus("Generating URL...")
-        LinkGenerator.generateCheckoutUrl(environment: SampleSettings.environment,
-                                          appId: SampleSettings.appId,
-                                          ingressSecret: SampleSettings.ingressSecret,
-                                          payload: SampleSettings.defaultCheckoutPayload) { [weak self] result in
+    private func copy(_ body: [String: Any]) {
+        if let text = body["text"] as? String, text.utf8.count <= 1_048_576 {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+    }
+
+    private func presentation(_ action: String, body: [String: Any]) {
+        switch action {
+        case "open": open(body)
+        case "dismiss": StashNative.sharedInstance().dismiss()
+        case "reset": StashNative.sharedInstance().resetPresentationState()
+        case "inspect": StashNative.setInspectableWebViewsEnabled(body["enabled"] as? Bool ?? false)
+        case "hosted":
+            StashNative.sharedInstance().openCard(withURL: "https://test.stashpreview.com/",
+                                                configJSON: body["config"] as? String ?? "{}")
+        case "matrix":
+            StashNative.sharedInstance().openCard(
+                withURL: ProofRunner.testPageUrl("stash_validation_matrix.html") + "?auto=1",
+                configJSON: localConfig(body["config"] as? String))
+        default: break
+        }
+    }
+
+    private static func jsonString(_ text: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let json = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return String(json.dropFirst().dropLast())
+    }
+
+    private func boot() {
+        var response: [String: Any] = ["type": "boot", "platform": "macos", "version": StashNative.getVersion(),
+                                      "appId": SampleSettings.defaultAppId,
+                                      "ingressSecret": SampleSettings.defaultIngressSecret]
+        do {
+            if let saved = try SampleVault.load() { response["state"] = saved }
+        } catch { response["storageError"] = true }
+        send(response)
+    }
+
+    private func persist(_ body: [String: Any]) {
+        guard let text = body["state"] as? String,
+              let data = text.data(using: .utf8),
+              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return }
+        do { try SampleVault.save(text) } catch { send(["type": "storage-error"]) }
+    }
+
+    private func localConfig(_ text: String?) -> String {
+        var config: [String: Any] = [:]
+        if let data = text?.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { config = parsed }
+        config["allowFileUrls"] = true
+        guard let data = try? JSONSerialization.data(withJSONObject: config),
+              let result = String(data: data, encoding: .utf8) else { return "{\"allowFileUrls\":true}" }
+        return result
+    }
+
+    private func open(_ body: [String: Any]) {
+        guard let text = body["url"] as? String, let url = URL(string: text),
+              url.scheme?.lowercased() == "https", url.host?.isEmpty == false else {
+            send(["type": "error", "message": "Enter a valid HTTPS checkout URL."])
+            return
+        }
+        if body["mode"] as? String == "browser" {
+            StashNative.sharedInstance().openBrowser(withURL: text)
+        } else {
+            StashNative.sharedInstance().openCard(withURL: text, configJSON: body["config"] as? String ?? "{}")
+        }
+    }
+
+    private func generate(_ body: [String: Any]) {
+        guard let identifier = body["id"] as? Int, let appId = body["appId"] as? String,
+              let secret = body["ingressSecret"] as? String, let payload = body["payload"] as? String,
+              payload.utf8.count <= 1_048_576 else { return }
+        requestGeneration += 1
+        let generation = requestGeneration
+        request?.cancel()
+        request = LinkGenerator.generateCheckoutUrl(
+            environment: body["production"] as? Bool == true ? .production : .test,
+            appId: appId, ingressSecret: secret, payload: payload, webshop: body["webshop"] as? Bool ?? false
+        ) { [weak self] result in
+            guard let self = self, generation == self.requestGeneration, self.isVisible else { return }
+            self.request = nil
             switch result {
-            case .success(let url):
-                self?.urlField.stringValue = url
-                SampleSettings.lastUrl = url
-                self?.setStatus("URL generated")
-            case .failure(let error):
-                self?.setStatus(error.message)
+            case .success(let url): self.send(["type": "generated", "id": identifier, "url": url])
+            case .failure(let error): self.send(["type": "generated", "id": identifier, "error": error.message])
             }
         }
     }
 
-    @objc private func openCard() {
-        appendLog("openCard \(configJSON)")
-        StashNativeCard.sharedInstance().openCard(withURL: urlField.stringValue, configJSON: configJSON)
-    }
-
-    @objc private func openBrowser() {
-        StashNativeCard.sharedInstance().openBrowser(withURL: urlField.stringValue)
-    }
-
-    @objc private func openHostedPage() {
-        let url = "https://test.stashpreview.com/"
-        appendLog("openCard \(url)")
-        StashNativeCard.sharedInstance().openCard(withURL: url, configJSON: configJSON)
-    }
-
-    @objc private func openMatrixPage() {
-        let url = ProofRunner.testPageUrl("stash_validation_matrix.html") + "?auto=1"
-        appendLog("openCard stash_validation_matrix.html?auto=1")
-        StashNativeCard.sharedInstance().openCard(withURL: url, configJSON: localConfigJSON())
-    }
-
-    @objc private func dismissCard() {
-        StashNativeCard.sharedInstance().dismiss()
-    }
-
-    @objc private func clearLog() {
-        EventLog.shared.clear()
-        logView.string = ""
-    }
-
-    private func setStatus(_ text: String) {
-        statusLabel.stringValue = text
-    }
-
-    private func appendLog(_ line: String) {
-        logView.string += line + "\n"
-        logView.scrollToEndOfDocument(nil)
-    }
-
-    // MARK: - StashNativeCardDelegate
-
-    func stashNativeCardDidCompletePayment(withOrder order: String?) {
-        setStatus("Payment success: \(order ?? "(no order)")")
-    }
-
-    func stashNativeCardDidFailPayment() {
-        setStatus("Payment failed")
-    }
-
-    func stashNativeCardDidDismiss() {
-        setStatus("Dismissed")
-    }
-
-    func stashNativeCardDidReceiveOpt(in optinType: String) {
-        setStatus("Opt-in: \(optinType)")
-    }
-
-    func stashNativeCardDidLoadPage(_ loadTimeMs: Double) {
-        setStatus("Page loaded in \(Int(loadTimeMs)) ms")
-    }
-
-    func stashNativeCardDidEncounterNetworkError() {
-        setStatus("Network error")
-    }
-
-    func stashNativeCardDidRequestExternalPayment(with url: String) {
-        // The URL can carry session parameters: the status names the origin only.
-        setStatus("External payment: \(EventLog.Entry.origin(of: url))")
+    private func runUIProof() {
+        let script = "window.stashSampleProof()"
+        webView?.evaluateJavaScript(script) { result, error in
+            let passed = error == nil && (result as? Bool) == true
+            print("STASH-UI: RESULT: \(passed ? "PASS" : "FAIL")")
+            fflush(stdout)
+            exit(passed ? 0 : 1)
+        }
     }
 }

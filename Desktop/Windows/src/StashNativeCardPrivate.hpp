@@ -99,17 +99,25 @@ public:
     explicit Presenter(Core &core);
     ~Presenter();
 
-    // Attached card / modal over the host window's client area. False when the host is invalid.
+    // Attached card over the host window's client area. False when the host is invalid or a
+    // window could not be created (nothing is left on screen then).
     bool presentAttached(HWND host, const SurfaceConfig &config, uint32_t cardArgb);
-    // Standalone top-level window (editor play mode / no host window).
-    void presentStandalone(const SurfaceConfig &config, uint32_t cardArgb);
+    // Standalone top-level window (editor play mode / no host window). False when it could not be
+    // created.
+    bool presentStandalone(const SurfaceConfig &config, uint32_t cardArgb);
 
+    // The window the card is shown over: the host, or the standalone window.
+    HWND hostWindow() const { return host_ != nullptr ? host_ : standalone_; }
     // Parent HWND and bounds for the WebView2 controller.
     HWND webViewParent() const;
     RECT webViewBounds() const;
 
-    void updateTrustHeader(const std::string &url);
+    // The page navigated: the standalone window's title shows its host.
+    void pageUrlChanged(const std::string &url);
     void setLoading(bool loading);
+    // The page's expand() / collapse(): animate to the expanded or resting height, keeping the
+    // WebView2 controller.
+    void setExpanded(bool expanded);
 
     // Host-resize tracking; true when the card rect changed (controller bounds must follow).
     bool layout();
@@ -130,23 +138,24 @@ public:
     // Window-procedure hooks.
     void paintCard(HWND hwnd);
     void paintSpinner(HWND hwnd);
-    void drawCloseButton(const DRAWITEMSTRUCT *item);
     void onSpinnerTick(HWND hwnd);
     void onFadeTick(HWND hwnd);
+    void onResizeTick(HWND hwnd);
     void onStandaloneResized();
 
 private:
     struct Metrics {
         RECT client;
         RECT card;
-        int headerHeight;
         double scale;
     };
-    Metrics computeMetrics() const;
+    // The card rect for the current state; with a height override (pixels) during a resize animation.
+    Metrics computeMetrics(int heightOverride = -1) const;
+    void applyCardRect(const Metrics &m);
     void applyBackdropRegion(const Metrics &m);
     void registerClasses();
-    void drawTrustHeader(HDC dc, int width, int headerHeight, double scale);
     void destroyWindows();
+    RECT standaloneFrame(bool keepCenter) const;
 
     Core &core_;
     HWND host_ = nullptr;
@@ -156,7 +165,6 @@ private:
     bool destroying_ = false;
     HWND backdrop_ = nullptr;
     HWND card_ = nullptr;
-    HWND closeButton_ = nullptr;
     HWND spinner_ = nullptr;
     HWND standalone_ = nullptr;
     bool live_ = false;
@@ -164,8 +172,12 @@ private:
     SurfaceConfig config_;
     uint32_t cardArgb_ = 0xFF1E1E1E;
     bool dark_ = true;
-    std::string headerHost_;
-    std::string headerScheme_;
+    bool expanded_ = false;
+    // Card height in pixels while it animates between resting and expanded.
+    int animFromHeight_ = 0;
+    int animToHeight_ = 0;
+    DWORD animStart_ = 0;
+    bool animating_ = false;
     int backdropAlpha_ = 0;
     int spinnerAngle_ = 0;
     int lastClientWidth_ = -1;
@@ -185,6 +197,7 @@ public:
     void closeSurface() override;
     void openSystemBrowser(const std::string &url) override;
     void openDeeplinkExternally(const std::string &url) override;
+    void applyExpanded(bool expanded) override;
     void log(const std::string &message) override;
 
     // ABI.
@@ -204,7 +217,7 @@ public:
     // Presenter -> core.
     void requestUserDismiss();
     // The attached host window is being destroyed: the presentation cannot outlive it, so the
-    // session ends with dialogDismissed regardless of processing or modal rules.
+    // session ends with cardDismissed regardless of processing or modal rules.
     void hostWindowClosing();
     Presenter &presenter() { return *presenter_; }
     HINSTANCE moduleInstance() const { return module_; }
@@ -274,6 +287,7 @@ const UINT_PTR TIMER_DEADLINE = 12;
 const UINT_PTR TIMER_LAYOUT = 13;
 const UINT_PTR TIMER_FADE = 14;
 const UINT_PTR TIMER_SPIN = 15;
+const UINT_PTR TIMER_RESIZE = 16;
 
 }  // namespace win
 }  // namespace desktop

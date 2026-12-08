@@ -50,6 +50,7 @@ final class EventLog {
 
     private(set) var entries: [Entry] = []
     var onEvent: ((Entry) -> Void)?
+    var onUIEvent: ((Entry) -> Void)?
 
     private init() {}
 
@@ -63,6 +64,7 @@ final class EventLog {
 
     private func record(_ entry: Entry) {
         entries.append(entry)
+        onUIEvent?(entry)
         onEvent?(entry)
     }
 

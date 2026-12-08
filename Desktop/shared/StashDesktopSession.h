@@ -1,12 +1,13 @@
 // One checkout presentation, from open to teardown, as a pure state machine. Both desktop hosts
-// drive it: the shim's messages, navigation decisions and user dismiss requests come in, host
+// drive it: the bridge's messages, navigation decisions and user dismiss requests come in, host
 // events and surface commands go out through SessionHost. This is where the callback contract
-// shared with the mobile SDKs lives (once-guards, which paths emit dialogDismissed, the
-// purchase-processing lock, external-browser handoff), so the two OS cores cannot drift from
-// each other.
+// shared with the mobile SDKs lives (once-guards, which paths emit cardDismissed, the page's
+// lock, resting and expanded height, external-browser handoff, the telemetry snapshot), so the
+// two OS cores cannot drift from each other.
 #ifndef STASH_DESKTOP_SESSION_H
 #define STASH_DESKTOP_SESSION_H
 
+#include <cstdint>
 #include <string>
 
 #include "StashDesktopConfig.h"
@@ -16,9 +17,8 @@ namespace desktop {
 
 // Hosts deliver events after the call that produced them has returned (macOS: dispatch_async
 // on the main queue, Windows: a posted message). The session relies on that: terminal
-// sequences such as optInResponse then dialogDismissed are queued in full before an integrator
-// callback can run, so a checkout opened from inside a callback never receives the previous
-// session's events.
+// sequences are queued in full before an integrator callback can run, so a checkout opened from
+// inside a callback never receives the previous session's events.
 class SessionHost {
 public:
     virtual ~SessionHost() {}
@@ -30,7 +30,31 @@ public:
     virtual void openSystemBrowser(const std::string &url) = 0;
     // Non-web scheme handed to the OS; failures are silent.
     virtual void openDeeplinkExternally(const std::string &url) = 0;
+    // The page selected the expanded (true) or resting (false) card height.
+    virtual void applyExpanded(bool expanded) { (void)expanded; }
+    // Unix time in milliseconds, for the telemetry timestamps.
+    virtual int64_t nowUnixMs() const;
     virtual void log(const std::string &message) { (void)message; }
+};
+
+// What a host knows about the machine, the app and the card for getTelemetry(). Empty strings and
+// negative numbers are unknown and become null; the session adds the SDK version, the card state
+// and the timing.
+struct TelemetryFacts {
+    std::string platform;        // "macos" or "windows"
+    std::string manufacturer;
+    std::string model;
+    int64_t memoryBytes = -1;
+    std::string osVersion;
+    std::string appId;
+    std::string appVersion;
+    std::string appBuild;
+    std::string webViewEngine;   // "webkit" or "webview2"
+    std::string webViewVersion;
+    double windowWidth = -1, windowHeight = -1;  // the host window, in points / DIPs
+    double cardWidth = -1, cardHeight = -1;
+    int lowPowerMode = -1;       // -1 unknown, 0 or 1
+    std::string thermalState;    // nominal, fair, serious, critical
 };
 
 enum class NavigationDecision { Load, Cancel };
@@ -47,20 +71,28 @@ public:
     // payment, reset). Finished sessions ignore every further input.
     bool isPresented() const { return presented_; }
     bool isFinished() const { return finished_; }
+    // The page's lock(): user dismissal and window.close() are refused while it holds.
     bool isPurchaseProcessing() const { return purchaseProcessing_; }
+    bool isExpanded() const { return expanded_; }
     bool pageLoadedEmitted() const { return pageLoadedEmitted_; }
 
-    // Shim messages by STASH_SDK_MSG_* name; payload is the coerced string / JSON text.
+    // Bridge messages by STASH_SDK_MSG_* name; payload is the coerced string / JSON text.
+    // STASH_SDK_MSG_TELEMETRY needs a reply, so hosts answer it with telemetryJson() instead.
     void handleMessage(const std::string &name, const std::string &payload);
 
     void handlePaymentSuccess(const std::string &order);
     void handlePaymentFailure();
-    void handlePurchaseProcessing();
-    void handleProcessingCompleted();
-    void handleOptIn(const std::string &optInType);
+    void handleLock();
+    void handleUnlock();
+    void handleExpand(bool expanded);
     void handleWindowClose();
-    void handleExternalPayment(const std::string &rawUrl);
+    // {"url": ..., "keepOpen": bool} from externalBrowser(), or a bare URL string.
+    void handleExternalPayment(const std::string &payload);
     void handleOpenLink(const std::string &rawUrl);
+
+    // getTelemetry(): the mobile 3.x schema as JSON text, in the mobile key order, with null for
+    // what desktop cannot provide. The first call is recorded as timing.firstCallAt.
+    std::string telemetryJson(const TelemetryFacts &facts);
 
     // Main-frame policy: deeplinks are consumed (stash-pay results run the bridge flows, other
     // schemes go to the OS silently), file:// needs allowFileUrls, http is blocked, everything
@@ -77,13 +109,13 @@ public:
 
     // First finished main-frame load of the presentation: pageLoaded once, spinner hides.
     void handlePageFinished(double loadTimeMs);
-    // Load failure / deadline / repeated web-process crash: closes without dialogDismissed.
+    // Load failure / deadline / repeated web-process crash: closes without cardDismissed.
     void handleNetworkError();
 
-    // Close button, backdrop click, Esc, window close button. False when refused (purchase
+    // Backdrop click, Esc, the standalone window's close button. False when refused (the page's lock,
     // processing, or allowDismiss = false).
     bool requestUserDismiss();
-    // StashNativeDesktop_Dismiss: closes and emits dialogDismissed.
+    // StashNativeDesktop_Dismiss: closes and emits cardDismissed.
     void dismiss();
     // StashNativeDesktop_ResetPresentationState: closes with no events.
     void reset();
@@ -100,9 +132,14 @@ private:
     bool presented_ = true;
     bool finished_ = false;
     bool purchaseProcessing_ = false;
+    bool expanded_ = false;
     bool paymentResultHandled_ = false;
     bool dismissEmitted_ = false;
     bool pageLoadedEmitted_ = false;
+    int64_t openedAt_ = 0;
+    int64_t pageLoadedAt_ = -1;
+    double pageLoadTimeMs_ = -1;
+    int64_t firstTelemetryCallAt_ = -1;
 };
 
 }  // namespace desktop

@@ -11,13 +11,19 @@ on:
       - 'Desktop/**'
       - '.github/workflows/desktop.yml'
       - '.swiftlint.yml'
+      - '.github/scripts/package_desktop.py'
+      - '.github/scripts/test_package_desktop.py'
   pull_request:
     branches: [ main, master ]
     paths:
       - 'Desktop/**'
       - '.github/workflows/desktop.yml'
       - '.swiftlint.yml'
+      - '.github/scripts/package_desktop.py'
+      - '.github/scripts/test_package_desktop.py'
   workflow_dispatch:
+
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,6 +35,14 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Test release packaging
+        env:
+          HS_TEMP: ${{ runner.temp }}
+        run: python3 -m unittest discover -s .github/scripts -p 'test_package_desktop.py'
+
+      - name: Test sample data and instance interchange
+        run: node --test Desktop/shared/sample-tests/model.test.cjs
 
       - name: Build and run the shared contract tests
         run: |
@@ -75,12 +89,13 @@ jobs:
           echo "SAMPLE=$bin/StashNativeDesktopSample" >> "$GITHUB_ENV"
 
       # local: the offline validation page's full bridge round trip, with a challenge iframe that
-      # tries to reach the host and must not. secure: file:// and http:// are refused.
+      # tries to reach the host and must not. sizes: the card's resting, expanded and collapsed
+      # sizes through getTelemetry(). secure: file:// and http:// are refused.
       - name: Proof runs
         working-directory: Desktop
         run: |
           set -o pipefail
-          for mode in local secure; do
+          for mode in local sizes secure; do
             "$SAMPLE" -stash-auto "$mode" 2>&1 | tee "proof-$mode.log" | grep STASH-PROOF
             grep -q "STASH-PROOF $mode: RESULT: PASS" "proof-$mode.log"
           done
@@ -89,6 +104,12 @@ jobs:
         run: |
           brew install swiftlint
           swiftlint lint Desktop/macOS/Sample/StashNativeDesktopSample --strict --config .swiftlint.yml
+
+      - name: Sample UI interaction checks
+        run: |
+          set -o pipefail
+          "$SAMPLE" -stash-ui-proof 2>&1 | tee sample-ui.log
+          grep -q 'STASH-UI: RESULT: PASS' sample-ui.log
 
   windows:
     name: Desktop Windows host and sample (x64)
@@ -125,11 +146,25 @@ jobs:
         env:
           STASH_NATIVE_DESKTOP_LOG: stderr
         run: |
-          foreach ($mode in "local", "secure") {
+          foreach ($mode in "local", "sizes", "secure") {
             $lines = & .\StashNativeDesktopSample.exe -stash-auto $mode 2>&1 | ForEach-Object { "$_" }
             $lines
             if (-not ($lines -match "STASH-PROOF ${mode}: RESULT: PASS")) { exit 1 }
           }
+
+      - name: Sample UI interaction checks
+        shell: pwsh
+        working-directory: Desktop/Windows/build/Sample/Release
+        run: |
+          $lines = & .\StashNativeDesktopSample.exe -stash-ui-proof 2>&1 | ForEach-Object { "$_" }
+          $lines
+          if (-not ($lines -match "STASH-UI: RESULT: PASS")) { exit 1 }
+
+      - name: Standalone window fits the work area
+        shell: pwsh
+        run: |
+          & Desktop/Windows/build/Release/StashNativeDesktopTests.exe --standalone-proof
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   windows-arm64:
     name: Desktop Windows host (ARM64 build)

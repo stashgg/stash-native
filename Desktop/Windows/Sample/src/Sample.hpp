@@ -14,17 +14,19 @@
 #include <string>
 #include <vector>
 
-#include "StashNativeCard.hpp"
+#include "StashNative.hpp"
 
 namespace sample {
 
 std::wstring widen(const std::string &utf8);
 std::string narrow(const std::wstring &utf16);
 
-// -- Settings (HKCU\Software\Stash\StashNativeDesktopSample) ----------------------------------
-// The ingress secret and the last checkout URL are session-only: a server secret must never
-// ship in a real client and a generated link carries a signed token, so the sample never writes
-// them to the registry and removes values an earlier build stored there.
+// The identity of the sample, the closest Windows has to the mobile samples' com.stash.* ids:
+// the process's AppUserModelID (also in the version resource, Sample.rc).
+extern const wchar_t *const kSampleAppUserModelId;
+extern const char *const kDefaultAppId;
+// Base64, as the mobile samples store it; decoded into the HMAC key.
+extern const char *const kDefaultIngressSecret;
 
 enum class Environment { Test, Production, Staging };
 
@@ -32,28 +34,23 @@ struct Settings {
     std::string appId;
     std::string ingressSecret;
     Environment environment = Environment::Test;
-    std::string lastUrl;
-
-    static Settings load();
-    void save() const;
 };
 
-const char *environmentTitle(Environment env);
 const char *environmentApiBase(Environment env);
-extern const char *const kDefaultCheckoutPayload;
 
 // -- HMAC (StashHmac.cpp) ----------------------------------------------------------------------
 
 // x-stash-hmac-signature: v1;<appId>;<unixMillis>;<base64 HMAC-SHA256 of "<unixMillis>." + body>
-// with the ingress secret's raw bytes as the key (never base64-decoded). In a real integration
-// this belongs on the backend; the sample signs in-process so the flow can be exercised locally.
-bool hmacSignature(const std::string &appId, const std::string &ingressSecret, const std::string &body, std::string &out);
+// with the base64-decoded ingress secret as the key, as in the mobile samples. In a real
+// integration this belongs on the backend; the sample signs in-process so the flow can be
+// exercised locally. False when the secret is not valid base64.
+bool hmacSignature(const std::string &appId, const std::string &ingressSecretB64, const std::string &body, std::string &out);
 
 // -- Link generation (LinkGenerator.cpp) ------------------------------------------------------
 
 // POST /sdk/server/checkout_links/generate_quick_pay_url, synchronous (WinHTTP). Returns the
 // generated URL or an error message.
-bool generateCheckoutUrl(const Settings &settings, const std::string &payload, std::string &urlOut, std::string &errorOut);
+bool generateCheckoutUrl(const Settings &settings, const std::string &payload, std::string &urlOut, std::string &errorOut, bool webshop = false);
 
 // -- Event log ---------------------------------------------------------------------------------
 
@@ -84,11 +81,21 @@ public:
 
 // file:// URL of an offline test page: next to the executable when packaged, else the source tree.
 std::string testPageUrl(const char *name);
-void startProof(const std::string &mode, const std::string &remoteUrl, HWND hostWindow);
+void startProof(const std::string &mode, const std::string &remoteUrl, bool hold, HWND hostWindow);
 
 // -- Window (SampleWindow.cpp) ----------------------------------------------------------------
 
 HWND createSampleWindow(HINSTANCE instance);
+std::wstring sampleUIPath();
+bool uiProofRequested();
+const std::string &initialTab();
+void createWebUI(HWND window);
+void resizeWebUI();
+void destroyWebUI();
+bool webUIMessage(HWND window, UINT message, LPARAM value);
+void webUIEvent(const EventEntry &entry);
+bool loadSampleState(std::string &text);
+bool saveSampleState(const std::string &text);
 
 }  // namespace sample
 

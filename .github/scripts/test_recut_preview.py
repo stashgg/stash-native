@@ -108,6 +108,16 @@ class RecutTests(unittest.TestCase):
         self.assertEqual(self.release.contents, {name: b"preview" for name in self.release.names})
         self.assertEqual(self.release.promotions, 0)
 
+    def test_desktop_release_requires_all_seven_assets(self):
+        with patch.dict(os.environ, {"VERSION": "3.2.0"}):
+            release = FakeRecut()
+            self.assertEqual(len(release.names), 7)
+            self.assertIn("StashNativeDesktop-windows-arm64-3.2.0.zip", release.names)
+            release.require_preview(release.remote_release)
+            release.remote_release["assets"].pop()
+            with self.assertRaisesRegex(RuntimeError, "expected SDK assets"):
+                release.require_preview(release.remote_release)
+
     def test_existing_tag_skips_without_explicit_recut(self):
         os.environ["RECUT_PREVIEW"] = "false"
         self.release.remote_release["prerelease"] = False

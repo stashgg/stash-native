@@ -29,6 +29,11 @@ jobs:
       ios-runner: ${{ vars.STASH_IOS_RELEASE_RUNNER || 'xcode-27' }}
       xcode-version: '27.1'
 
+  validate-desktop:
+    needs: parse-changelog
+    if: needs.parse-changelog.outputs.skip != 'true'
+    uses: ./.github/workflows/desktop.yml
+
   parse-changelog:
     name: Parse CHANGELOG
     runs-on: ubuntu-latest
@@ -309,10 +314,72 @@ jobs:
           path: iOS/StashNative/build/*.xcframework.zip
           retention-days: 7
 
+  build-desktop-macos:
+    name: Package macOS desktop SDK
+    needs: parse-changelog
+    if: needs.parse-changelog.outputs.skip != 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Build unsigned universal bundle
+        env:
+          OUT_DIR: ${{ runner.temp }}/desktop-macos
+        run: env -u STASH_SIGN_IDENTITY bash Desktop/macOS/build_bundle.sh
+      - name: Package library and headers
+        run: |
+          python3 .github/scripts/package_desktop.py --platform macos --arch universal \
+            --build "$RUNNER_TEMP/desktop-macos" --output "$RUNNER_TEMP/desktop-artifacts" \
+            --version '${{ needs.parse-changelog.outputs.version }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stashnative-desktop-macos
+          path: ${{ runner.temp }}/desktop-artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-desktop-windows:
+    name: Package Windows desktop SDK (${{ matrix.arch }})
+    needs: parse-changelog
+    if: needs.parse-changelog.outputs.skip != 'true'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          $generator = @{ "17" = "Visual Studio 17 2022"; "18" = "Visual Studio 18 2026" }["$version".Split(".")[0]]
+          if (-not $generator) { throw "No supported Visual Studio C++ tools" }
+          cmake -S Desktop/Windows -B "$env:RUNNER_TEMP/desktop-windows" -G $generator -A '${{ matrix.arch }}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/desktop-windows" --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package library and headers
+        shell: pwsh
+        run: |
+          python .github/scripts/package_desktop.py --platform windows --arch '${{ matrix.arch }}' `
+            --build "$env:RUNNER_TEMP/desktop-windows" --output "$env:RUNNER_TEMP/desktop-artifacts" `
+            --version '${{ needs.parse-changelog.outputs.version }}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stashnative-desktop-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/desktop-artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
   create-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [validate, parse-changelog, build-android, build-ios]
+    needs: [validate, validate-desktop, parse-changelog, build-android, build-ios, build-desktop-macos, build-desktop-windows]
     if: needs.parse-changelog.outputs.skip != 'true'
     permissions:
       contents: write
@@ -355,6 +422,13 @@ jobs:
           name: stashnative-ios-xcframework
           path: ${{ runner.temp }}/release-artifacts
 
+      - name: Download desktop SDKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: stashnative-desktop-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-artifacts
+
       - name: List artifacts
         run: |
           echo "Release artifacts:"
@@ -370,6 +444,10 @@ jobs:
           done
           for f in StashNative-${VERSION}.aar StashNativeCodeLink-${VERSION}.aar StashNative-${VERSION}.xcframework.zip StashNativeCodeLink-${VERSION}.xcframework.zip; do
             test -f "$f" || { echo "Missing release artifact $f"; exit 1; }
+          done
+
+          for target in macos-universal windows-x64 windows-arm64; do
+            test -f "StashNativeDesktop-${target}-${VERSION}.zip" || exit 1
           done
 
           echo "Renamed artifacts:"
@@ -402,6 +480,11 @@ jobs:
             echo ""
             echo "Alternatively, use Swift Package Manager with this repository URL."
             echo ""
+            echo "### Desktop"
+            echo "Download the macOS universal bundle or the Windows x64 or ARM64 archive. Desktop libraries are unsigned; sign them as part of your game distribution."
+            echo ""
+            echo "See the [desktop integration guide](https://stashgg.github.io/stash-native/usage/desktop.html) for installation and platform differences."
+            echo ""
             echo "See the [installation guide](https://stashgg.github.io/stash-native/#package-installation) for more details."
           } > "$RELEASE_BODY"
 
@@ -432,6 +515,9 @@ jobs:
             ${{ runner.temp }}/release-artifacts/StashNativeCodeLink-${{ needs.parse-changelog.outputs.version }}.aar
             ${{ runner.temp }}/release-artifacts/StashNative-${{ needs.parse-changelog.outputs.version }}.xcframework.zip
             ${{ runner.temp }}/release-artifacts/StashNativeCodeLink-${{ needs.parse-changelog.outputs.version }}.xcframework.zip
+            ${{ runner.temp }}/release-artifacts/StashNativeDesktop-macos-universal-${{ needs.parse-changelog.outputs.version }}.zip
+            ${{ runner.temp }}/release-artifacts/StashNativeDesktop-windows-x64-${{ needs.parse-changelog.outputs.version }}.zip
+            ${{ runner.temp }}/release-artifacts/StashNativeDesktop-windows-arm64-${{ needs.parse-changelog.outputs.version }}.zip
           draft: false
           prerelease: ${{ needs.parse-changelog.outputs.preview == 'true' }}
           make_latest: ${{ needs.parse-changelog.outputs.preview != 'true' }}

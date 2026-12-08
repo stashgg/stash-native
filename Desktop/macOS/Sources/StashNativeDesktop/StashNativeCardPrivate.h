@@ -18,7 +18,7 @@
 #include "StashDesktopConfig.h"
 #include "StashDesktopSession.h"
 #include "StashNativeDesktop.h"
-#import "StashNativeCard.h"
+#import "StashNative.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -30,9 +30,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class StashDesktopCore;
 
-/// Card surface over the host window, or a standalone window (editor play mode).
-/// User actions (close button, backdrop click, Esc, window close) go to the core, which asks the
-/// session; the surface itself never emits events.
+/// Card surface over the host window, or a standalone window (editor play mode). The card is the
+/// web content with rounded corners on a dimmed backdrop. Player actions (Esc, a backdrop click,
+/// the standalone window's close button) go to the core, which asks the session; the surface
+/// itself never emits events.
 @interface StashNativeCardPresenter : NSObject <NSWindowDelegate>
 
 - (instancetype)initWithCore:(StashDesktopCore *)core;
@@ -48,8 +49,11 @@ NS_ASSUME_NONNULL_BEGIN
    standaloneWithConfig:(const stash::desktop::SurfaceConfig &)config
         cardColorArgb:(uint32_t)cardArgb;
 
-- (void)updateTrustHeaderForURL:(nullable NSURL *)url;
+/// The page navigated: the standalone window's title shows its host.
+- (void)pageURLChanged:(nullable NSURL *)url;
 - (void)setLoading:(BOOL)loading;
+/// The page's expand() / collapse(): animate to the expanded or resting height, keeping the webview.
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated;
 
 /// Removes everything from screen. No events.
 - (void)teardown;
@@ -82,7 +86,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// The one WKScriptMessageHandler, registered on every webview the core creates (prewarmed
 /// included). Routes messages from the live webview to the current session.
-@interface StashDesktopMessageProxy : NSObject <WKScriptMessageHandler>
+@interface StashDesktopMessageProxy : NSObject <WKScriptMessageHandler, WKScriptMessageHandlerWithReply>
 
 - (instancetype)initWithCore:(StashDesktopCore *)core;
 
@@ -112,6 +116,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resetPresentationState;
 - (void)prewarm;
 - (void)shutdown;
+- (void)shutdownResources;
+/// Shutdown tokens preserve call order when main-thread operations overtake queued cleanup.
+- (uint64_t)requestShutdown;
+- (uint64_t)pendingShutdownToken;
+- (void)completeShutdownThrough:(uint64_t)token;
 
 /// Atomic mirrors of the session state, readable from any thread.
 - (BOOL)isCurrentlyPresented;
@@ -119,7 +128,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setEventCallback:(nullable StashNativeDesktopEventCallback)callback userData:(nullable void *)userData;
 
-/// From the presenter: close button, backdrop, Esc, window close. Refused while processing or
+/// From the presenter: backdrop, Esc, standalone window close. Refused while the page locks the card or
 /// when allowDismiss is false.
 - (void)requestUserDismiss;
 
@@ -129,6 +138,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// From the message proxy.
 - (void)handleMessageNamed:(NSString *)name body:(nullable id)body fromWebView:(nullable WKWebView *)webView;
+
+/// getTelemetry() from the live webview's top document: the snapshot JSON, or nil when no
+/// session is presenting that webview.
+- (nullable NSString *)telemetryJSONFromWebView:(WKWebView *)webView;
 
 /// Called by the session host when the session closes its surface.
 - (void)closeSurface;
@@ -144,7 +157,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// Facade side of event delivery: maps ABI event types onto the delegate protocol.
-@interface StashNativeCard (Internal)
+@interface StashNative (Internal)
 - (void)deliverEventType:(NSString *)type payload:(NSString *)payload;
 @end
 

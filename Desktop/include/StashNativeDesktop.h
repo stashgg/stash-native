@@ -2,8 +2,8 @@
 //
 // Identical on both OSes; this is the contract game engines bind to. Exported from
 // StashNativeDesktop.dll / StashNativeDesktop.bundle. All strings are UTF-8, cdecl on Windows.
-// Native apps and custom engines can use the typed facades instead (StashNativeCard.h on
-// macOS, StashNativeCard.hpp on Windows); both layers drive the same core.
+// Native apps and custom engines can use the typed facades instead (StashNative.h on macOS,
+// StashNative.hpp on Windows, named like the iOS and Android SDKs); both drive the same core.
 //
 // Threading: calls may come from any thread on macOS (marshalled to the main queue). On
 // Windows every call must come from the thread that owns the host window's message loop.
@@ -32,28 +32,31 @@
 extern "C" {
 #endif
 
-// Event types. Names map 1:1 to the listener / delegate callbacks of the mobile SDKs.
+// Event types: the names the mobile wrappers use (docs/architecture/engine-wrappers.md), one per
+// listener / delegate callback of the mobile SDKs. Desktop never reports the browser closing.
 #define STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS      "paymentSuccess"      /* payload: order string or empty */
 #define STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE      "paymentFailure"      /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED     "dialogDismissed"     /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_OPT_IN_RESPONSE      "optInResponse"       /* payload: opt-in type */
+#define STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED       "cardDismissed"       /* payload: empty */
 #define STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED          "pageLoaded"          /* payload: load time in ms */
 #define STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR        "networkError"        /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT     "externalPayment"     /* payload: themed URL */
-#define STASH_NATIVE_DESKTOP_EVENT_PURCHASE_PROCESSING  "purchaseProcessing"  /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_PROCESSING_COMPLETED "processingCompleted" /* payload: empty */
+#define STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT     "externalPayment"     /* payload: themed URL; the card closes unless the page asked to keep it open */
 // Diagnostics. Wrappers log these; they carry no host-facing semantics.
 #define STASH_NATIVE_DESKTOP_EVENT_NAVIGATION           "navigation"          /* payload: origin (scheme://host), never the URL */
 #define STASH_NATIVE_DESKTOP_EVENT_NAVIGATION_BLOCKED   "navigationBlocked"   /* payload: {"url": origin, "reason"} */
 #define STASH_NATIVE_DESKTOP_EVENT_WEB_PROCESS_CRASHED  "webProcessCrashed"   /* payload: "reloading" | "terminal" */
 #define STASH_NATIVE_DESKTOP_EVENT_ERROR                "error"               /* payload: message */
 
-// Config JSON keys (see docs/architecture/desktop-windows.md and desktop-macos.md): autoClose, allowDismiss, backgroundColor,
-// allowFileUrls, presentation, width, height. Unknown keys are ignored.
-#define STASH_NATIVE_DESKTOP_CONFIG_PRESENTATION   "presentation"   /* "attached" (default) | "window" */
-#define STASH_NATIVE_DESKTOP_CONFIG_WIDTH          "width"          /* points, optional */
-#define STASH_NATIVE_DESKTOP_CONFIG_HEIGHT         "height"         /* points, optional */
-#define STASH_NATIVE_DESKTOP_CONFIG_ALLOW_FILE_URLS "allowFileUrls" /* test pages only */
+// Config JSON keys: the mobile card's, with its defaults, plus two desktop-only keys. Missing or
+// invalid values take the default; unknown keys are ignored. Sizes are points (macOS) or DIPs
+// (Windows); available space wins over them.
+#define STASH_NATIVE_DESKTOP_CONFIG_PREFERRED_CONTENT_WIDTH  "preferredContentWidth"  /* 400 */
+#define STASH_NATIVE_DESKTOP_CONFIG_PREFERRED_CONTENT_HEIGHT "preferredContentHeight" /* 560, the resting height */
+#define STASH_NATIVE_DESKTOP_CONFIG_MAXIMUM_CONTENT_HEIGHT   "maximumContentHeight"   /* 720, the expanded height; 0 = all available */
+#define STASH_NATIVE_DESKTOP_CONFIG_EDGE_MARGIN              "edgeMargin"             /* 16 */
+#define STASH_NATIVE_DESKTOP_CONFIG_ALLOW_DISMISS            "allowDismiss"           /* true */
+#define STASH_NATIVE_DESKTOP_CONFIG_AUTO_CLOSE               "autoClose"              /* true */
+#define STASH_NATIVE_DESKTOP_CONFIG_PRESENTATION             "presentation"           /* desktop: "attached" (default) | "window" */
+#define STASH_NATIVE_DESKTOP_CONFIG_ALLOW_FILE_URLS          "allowFileUrls"          /* desktop, debug only: file:// test pages */
 
 typedef void (STASH_NATIVE_DESKTOP_CALL *StashNativeDesktopEventCallback)(const char *type,
                                                                           const char *payload,
@@ -73,7 +76,7 @@ StashNativeDesktop_OpenCard(const char *url, const char *configJson);
 STASH_NATIVE_DESKTOP_API void STASH_NATIVE_DESKTOP_CALL
 StashNativeDesktop_OpenBrowser(const char *url);
 
-// Host-driven close (emits dialogDismissed) and recovery (no events).
+// Host-driven close (emits cardDismissed) and recovery (no events).
 STASH_NATIVE_DESKTOP_API void STASH_NATIVE_DESKTOP_CALL StashNativeDesktop_Dismiss(void);
 STASH_NATIVE_DESKTOP_API void STASH_NATIVE_DESKTOP_CALL StashNativeDesktop_ResetPresentationState(void);
 

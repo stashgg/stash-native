@@ -19,6 +19,8 @@ The SDK separates optional features from the core package to reduce its impact o
 | `StashNative` | Checkout Card, In-Game Browser, and shared callbacks |
 | `StashNativeCodeLink` | QR code scanner for account linking |
 
+Desktop checkout uses the same page contract on macOS and Windows. See [Desktop Checkout](usage/desktop.md) for native integration and package availability.
+
 ## Game Engine Bindings
 
 Stash Native fits any app architecture, with SDK updates automatically carried through to its engine bindings. Download the Unity or Unreal bindings from the repositories below.

@@ -23,14 +23,45 @@ static std::string base64Encode(const std::vector<BYTE> &bytes) {
     return out;
 }
 
-bool hmacSignature(const std::string &appId, const std::string &ingressSecret, const std::string &body, std::string &out) {
-    // The key is the secret's raw bytes exactly as issued by Studio. Do not base64-decode it:
-    // the server verifies with the raw secret string, and Studio keys use the URL-safe
-    // alphabet, which CryptStringToBinaryA rejects.
-    if (ingressSecret.empty()) {
+// Decodes a trimmed, standard base64 secret with complete or missing '=' padding; a 4n+1 length
+// never decodes and a complete group takes no padding. The same rule as the iOS sample's
+// StashHmac.secretData and the Android sample's MainViewModel.isValidBase64, so a secret works on
+// every sample or on none.
+static bool decodeSecret(const std::string &secretB64, std::vector<BYTE> &out) {
+    size_t first = secretB64.find_first_not_of(" \t\r\n");
+    size_t last = secretB64.find_last_not_of(" \t\r\n");
+    if (first == std::string::npos) {
         return false;
     }
-    std::vector<BYTE> key(ingressSecret.begin(), ingressSecret.end());
+    std::string trimmed = secretB64.substr(first, last - first + 1);
+    std::string unpadded = trimmed;
+    while (!unpadded.empty() && unpadded.back() == '=') {
+        unpadded.pop_back();
+    }
+    size_t padding = trimmed.size() - unpadded.size();
+    size_t remainder = unpadded.size() % 4;
+    bool alphabet = true;
+    for (char c : unpadded) {
+        alphabet = alphabet && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/');
+    }
+    if (unpadded.empty() || remainder == 1 || !alphabet || (padding != 0 && (remainder == 0 || remainder + padding != 4))) {
+        return false;
+    }
+    std::string padded = unpadded + std::string((4 - remainder) % 4, '=');
+    DWORD size = 0;
+    if (!CryptStringToBinaryA(padded.c_str(), static_cast<DWORD>(padded.size()), CRYPT_STRING_BASE64, nullptr, &size, nullptr, nullptr)) {
+        return false;
+    }
+    out.resize(size);
+    return CryptStringToBinaryA(padded.c_str(), static_cast<DWORD>(padded.size()), CRYPT_STRING_BASE64, out.data(), &size, nullptr,
+                                nullptr) != FALSE;
+}
+
+bool hmacSignature(const std::string &appId, const std::string &ingressSecretB64, const std::string &body, std::string &out) {
+    std::vector<BYTE> key;
+    if (!decodeSecret(ingressSecretB64, key) || key.empty()) {
+        return false;
+    }
     long long unixMillis = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     std::string message = std::to_string(unixMillis) + "." + body;
