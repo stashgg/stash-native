@@ -26,7 +26,7 @@ const char *environmentApiBase(Environment env) {
 // methods are keyed by user id, so reusing this id shows the returning-player preselect.
 // Howling Woods: the test instance every sample ships as its default, with the mobile samples'
 // values (iOS ViewController.swift, Android MainViewModel.java).
-const wchar_t *const kSampleAppUserModelId = L"com.stash.native.desktop";
+const wchar_t *const kSampleAppUserModelId = L"com.stash.native";
 const char *const kDefaultAppId = "4fe1c1a4-b136-4187-82f2-61c9983eedf2";
 const char *const kDefaultIngressSecret =
     "VDBsMm5zRU9weHk5RTZ6X0p2Y3hnLVhrMHVvS21QMG5wYTBJcmhHUHdWTV93Y0dDWVluV0hQd1ZYWHRiYWk2UA==";

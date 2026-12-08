@@ -28,7 +28,7 @@ Minimum platform: Windows 10 1809 or Windows 11 with the WebView2 Evergreen runt
 | CMake project (DLL, tests, sample; fetches the pinned, hash-checked WebView2 SDK) | [`Desktop/Windows/CMakeLists.txt`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/CMakeLists.txt) |
 | Local build wrapper | [`Desktop/Windows/build_plugin.ps1`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/build_plugin.ps1) |
 
-Sample app (Win32): [`Desktop/Windows/Sample/`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/Sample/). It starts on the Howling Woods test instance with the mobile samples' values and signs with the base64-decoded ingress secret as they do. Its identity is the closest Windows has to the mobile samples' ids: the AppUserModelID `com.stash.native.desktop` (also `getTelemetry()`'s `app.id`) and a version resource with the SDK version. Its manifest declares Windows 10 and 11, which the card's layered backdrop needs (see Presentation).
+Sample app (Win32): [`Desktop/Windows/Sample/`](https://github.com/stashgg/stash-native/blob/main/Desktop/Windows/Sample/). It starts on the Howling Woods test instance with the mobile samples' values and signs with the base64-decoded ingress secret as they do. Its identity is the closest Windows has to the mobile samples' ids: the AppUserModelID `com.stash.native` (also `getTelemetry()`'s `app.id`) and a version resource with the SDK version. Its manifest declares Windows 10 and 11, which the card's layered backdrop needs (see Presentation).
 
 ## C++ Facade
 

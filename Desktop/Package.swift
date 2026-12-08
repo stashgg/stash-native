@@ -9,7 +9,7 @@ import Foundation
 import PackageDescription
 
 // The sample's Info.plist (bundle identifier and version) goes into its executable, so a plain
-// SwiftPM executable reports com.stash.native.desktop like an app bundle would.
+// SwiftPM executable reports com.stash.native like an app bundle would.
 let sampleInfoPlist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("macOS/Sample/Info.plist").path
 

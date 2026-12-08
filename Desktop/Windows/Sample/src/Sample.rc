@@ -1,4 +1,4 @@
-// Version resource of the Windows sample: its identity (com.stash.native.desktop, also the
+// Version resource of the Windows sample: its identity (com.stash.native, also the
 // process's AppUserModelID) and the SDK version it ships with, as the mobile samples report it.
 #include <winver.h>
 
@@ -23,7 +23,7 @@ BEGIN
             VALUE "CompanyName", "Stash"
             VALUE "FileDescription", "Stash Native Desktop sample"
             VALUE "FileVersion", STASH_NATIVE_DESKTOP_VERSION
-            VALUE "InternalName", "com.stash.native.desktop"
+            VALUE "InternalName", "com.stash.native"
             VALUE "OriginalFilename", "StashNativeDesktopSample.exe"
             VALUE "ProductName", "Stash Native Desktop"
             VALUE "ProductVersion", STASH_NATIVE_DESKTOP_VERSION

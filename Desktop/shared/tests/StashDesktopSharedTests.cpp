@@ -755,7 +755,7 @@ static void testTelemetry() {
     f.manufacturer = "Contoso";
     f.memoryBytes = 17179869184LL;
     f.osVersion = "10.0.26100";
-    f.appId = "com.stash.native.desktop";
+    f.appId = "com.stash.native";
     f.webViewEngine = "webview2";
     f.webViewVersion = "158.0.4370.61";
     f.windowWidth = 1280;
@@ -768,7 +768,7 @@ static void testTelemetry() {
         "{\"schemaVersion\":1,\"platform\":\"windows\","
         "\"hardware\":{\"manufacturer\":\"Contoso\",\"model\":null,\"memoryBytes\":17179869184},"
         "\"os\":{\"version\":\"10.0.26100\",\"apiLevel\":null},"
-        "\"app\":{\"id\":\"com.stash.native.desktop\",\"version\":null,\"build\":null,\"targetSdkVersion\":null},"
+        "\"app\":{\"id\":\"com.stash.native\",\"version\":null,\"build\":null,\"targetSdkVersion\":null},"
         "\"runtime\":{\"sdkVersion\":\"" STASH_NATIVE_DESKTOP_VERSION "\",\"webViewEngine\":\"webview2\","
         "\"webViewPackage\":null,\"webViewVersion\":\"158.0.4370.61\"},"
         "\"presentation\":{\"state\":\"resting\",\"keyboardVisible\":null,\"window\":{\"width\":1280,\"height\":720},"

@@ -4,7 +4,7 @@
 //
 //  AppKit sample for the macOS desktop host. Run with `swift run StashNativeDesktopSample`
 //  from Desktop/, or `-stash-auto <local|sizes|remote|secure> [-stash-url <url>]` for a proof run.
-//  The executable carries Info.plist (com.stash.native.desktop, the SDK version) in its
+//  The executable carries Info.plist (com.stash.native, the SDK version) in its
 //  __TEXT,__info_plist section, so it has a bundle identifier without an app bundle.
 //
 

@@ -33,7 +33,7 @@ Paths relative to repository root.
 | Bundle build | [`Desktop/macOS/build_bundle.sh`](https://github.com/stashgg/stash-native/blob/main/Desktop/macOS/build_bundle.sh) |
 | SwiftPM package (shared target, host, sample, tests) | [`Desktop/Package.swift`](https://github.com/stashgg/stash-native/blob/main/Desktop/Package.swift) |
 
-Sample app (Swift, delegate and C ABI wiring): [`Desktop/macOS/Sample/StashNativeDesktopSample/`](https://github.com/stashgg/stash-native/blob/main/Desktop/macOS/Sample/StashNativeDesktopSample/). It starts on the Howling Woods test instance with the mobile samples' values, signs with the base64-decoded ingress secret as they do, and carries [`Info.plist`](https://github.com/stashgg/stash-native/blob/main/Desktop/macOS/Sample/Info.plist) (`com.stash.native.desktop`, the SDK version) in its executable, so a plain SwiftPM executable reports a bundle identifier.
+Sample app (Swift, delegate and C ABI wiring): [`Desktop/macOS/Sample/StashNativeDesktopSample/`](https://github.com/stashgg/stash-native/blob/main/Desktop/macOS/Sample/StashNativeDesktopSample/). It starts on the Howling Woods test instance with the mobile samples' values, signs with the base64-decoded ingress secret as they do, and carries [`Info.plist`](https://github.com/stashgg/stash-native/blob/main/Desktop/macOS/Sample/Info.plist) (`com.stash.native`, the SDK version) in its executable, so a plain SwiftPM executable reports a bundle identifier.
 
 ## Public API Surface
 
