@@ -11,13 +11,19 @@ on:
       - 'Desktop/**'
       - '.github/workflows/desktop.yml'
       - '.swiftlint.yml'
+      - '.github/scripts/package_desktop.py'
+      - '.github/scripts/test_package_desktop.py'
   pull_request:
     branches: [ main, master ]
     paths:
       - 'Desktop/**'
       - '.github/workflows/desktop.yml'
       - '.swiftlint.yml'
+      - '.github/scripts/package_desktop.py'
+      - '.github/scripts/test_package_desktop.py'
   workflow_dispatch:
+
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,6 +35,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Test release packaging
+        env:
+          HS_TEMP: ${{ runner.temp }}
+        run: python3 -m unittest discover -s .github/scripts -p 'test_package_desktop.py'
 
       - name: Build and run the shared contract tests
         run: |

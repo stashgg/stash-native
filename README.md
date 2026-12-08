@@ -17,6 +17,8 @@ Unity and Unreal Engine games use these wrappers instead of installing Stash Nat
 | <img src="docs/assets/images/stash_unity_rounded.png" alt="Unity" width="64" height="64"> | Unity | [stash-unity](https://github.com/stashgg/stash-unity) |
 | <img src="docs/assets/images/stash_unreal_rounded.png" alt="Unreal Engine" width="64" height="64"> | Unreal Engine | [stash-unreal](https://github.com/stashgg/stash-unreal) |
 
+Desktop checkout is available for macOS and Windows through the native desktop hosts. See [Desktop Checkout](https://stashgg.github.io/stash-native/usage/desktop.html) for packages, integration, and platform differences. The engine wrappers currently cover mobile.
+
 ## Installation
 
 Prebuilt packages are on [GitHub Releases](https://github.com/stashgg/stash-native/releases). The core package covers the Checkout Card and In-Game Browser. QR Code Linking needs the optional `StashNativeCodeLink` module.

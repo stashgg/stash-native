@@ -39,6 +39,9 @@ class Recut:
         self.names = sorted(f"{name}-{self.version}.{extension}"
                             for name in ("StashNative", "StashNativeCodeLink")
                             for extension in ("aar", "xcframework.zip"))
+        if tuple(int(part) for part in self.version.split("-")[0].split("+")[0].split(".")) >= (3, 2, 0):
+            self.names = sorted(self.names + [f"StashNativeDesktop-{target}-{self.version}.zip"
+                                             for target in ("macos-universal", "windows-x64", "windows-arm64")])
 
     def api(self, path, payload=None):
         args = ["gh", "api", f"repos/{self.repository}/{path}"]
@@ -59,7 +62,7 @@ class Recut:
             raise RuntimeError("Recutting requires an existing published, mutable prerelease")
         names = sorted(asset["name"] for asset in release["assets"])
         if (complete and names != self.names) or not set(names).issubset(self.names):
-            raise RuntimeError("The preview must contain exactly the four expected SDK assets")
+            raise RuntimeError("The preview must contain exactly the expected SDK assets")
 
     def output(self, skip, recut=False):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
