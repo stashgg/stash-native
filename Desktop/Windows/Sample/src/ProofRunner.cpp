@@ -191,7 +191,10 @@ void startProof(const std::string &mode, const std::string &remoteUrl, bool hold
     } else if (mode == "sizes") {
         std::string page = std::string("card_states.html") + (hold ? "?hold=1" : "");
         log("opening " + page + " with allowFileUrls");
-        card.openCard(testPageUrl("card_states.html") + (hold ? "?hold=1" : ""), std::string("{\"allowFileUrls\":true}"));
+        // A low resting height and the expanded card on all available height, so both states fit
+        // and differ in any host window, a small test machine's included.
+        card.openCard(testPageUrl("card_states.html") + (hold ? "?hold=1" : ""),
+                      std::string("{\"preferredContentHeight\":360,\"maximumContentHeight\":0,\"allowFileUrls\":true}"));
     } else if (mode == "remote") {
         if (remoteUrl.empty()) {
             finish(false, "pass -stash-url <https://checkout url>");

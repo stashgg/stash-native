@@ -27,6 +27,8 @@ final class ProofRunner {
         self.remoteUrl = remoteUrl
     }
 
+    static let sizesConfig = "{\"preferredContentHeight\":360,\"maximumContentHeight\":0,\"allowFileUrls\":true}"
+
     /// Offline pages: next to the executable when the sample was packaged (the CI artifact ships
     /// them in test-pages/), otherwise the source tree the binary was built from.
     static func testPageUrl(_ name: String) -> String {
@@ -69,8 +71,10 @@ final class ProofRunner {
         case "sizes":
             let hold = CommandLine.arguments.contains("-stash-hold") ? "?hold=1" : ""
             log("opening card_states.html\(hold) with allowFileUrls")
+            // A low resting height and the expanded card on all available height, so both states fit
+            // and differ in any host window, a small test machine's included.
             StashNative.sharedInstance().openCard(withURL: ProofRunner.testPageUrl("card_states.html") + hold,
-                                                  configJSON: "{\"allowFileUrls\":true}")
+                                                  configJSON: ProofRunner.sizesConfig)
         case "remote":
             guard let url = remoteUrl, !url.isEmpty else {
                 finish(false, "pass -stash-url <https://checkout url>")
