@@ -1,9 +1,14 @@
 #include "StashDesktopSession.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 #include "../include/StashNativeDesktop.h"
+#include "../include/StashNativeDesktopVersion.h"
 #include "StashDesktopJson.h"
 #include "StashDesktopTheme.h"
 #include "StashDesktopUrl.h"
@@ -27,10 +32,46 @@ const char *blockReasonFor(const std::string &u, const SurfaceConfig &config) {
     return nullptr;
 }
 
+// JSON values for the telemetry snapshot: unknown facts are null.
+std::string jsonString(const std::string &value) {
+    return value.empty() ? "null" : json::quote(value);
+}
+
+std::string jsonNumber(double value) {
+    if (value < 0 || !std::isfinite(value)) {
+        return "null";
+    }
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(value == std::floor(value) && value < 9.0e15 ? 0 : 2) << value;
+    return out.str();
+}
+
+std::string jsonInteger(int64_t value) {
+    return value < 0 ? "null" : std::to_string(value);
+}
+
+std::string jsonBool(int value) {
+    return value < 0 ? "null" : (value ? "true" : "false");
+}
+
+std::string jsonSize(double width, double height) {
+    if (width < 0 || height < 0) {
+        return "null";
+    }
+    return "{\"width\":" + jsonNumber(width) + ",\"height\":" + jsonNumber(height) + "}";
+}
+
 }  // namespace
 
+int64_t SessionHost::nowUnixMs() const {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
 Session::Session(SessionHost &host, const SurfaceConfig &config, bool systemPrefersDark)
-    : host_(host), config_(config), dark_(theme::effectiveThemeIsDark(config.backgroundColor, systemPrefersDark)) {}
+    : host_(host), config_(config), dark_(theme::effectiveThemeIsDark(config.backgroundColor, systemPrefersDark)),
+      openedAt_(host.nowUnixMs()) {}
 
 std::string Session::themedUrl(const std::string &u) const {
     return url::appendThemeQueryParameter(u, dark_);
@@ -61,12 +102,10 @@ void Session::handleMessage(const std::string &name, const std::string &rawPaylo
         handlePaymentSuccess(payload);
     } else if (name == STASH_SDK_MSG_PAYMENT_FAILURE) {
         handlePaymentFailure();
-    } else if (name == STASH_SDK_MSG_PURCHASE_PROCESSING) {
-        handlePurchaseProcessing();
-    } else if (name == STASH_SDK_MSG_PROCESSING_COMPLETED) {
-        handleProcessingCompleted();
-    } else if (name == STASH_SDK_MSG_OPTIN) {
-        handleOptIn(payload);
+    } else if (name == STASH_SDK_MSG_LOCK) {
+        handleLock();
+    } else if (name == STASH_SDK_MSG_UNLOCK) {
+        handleUnlock();
     } else if (name == STASH_SDK_MSG_WINDOW_CLOSE) {
         handleWindowClose();
     } else if (name == STASH_SDK_MSG_EXTERNAL_PAYMENT) {
@@ -74,7 +113,9 @@ void Session::handleMessage(const std::string &name, const std::string &rawPaylo
     } else if (name == STASH_SDK_MSG_OPEN_LINK) {
         handleOpenLink(payload);
     } else if (name == STASH_SDK_MSG_EXPAND || name == STASH_SDK_MSG_COLLAPSE) {
-        // Defined no-ops on desktop: the card has one size.
+        handleExpand(name == STASH_SDK_MSG_EXPAND);
+    } else if (name == STASH_SDK_MSG_TRIGGER_HAPTIC) {
+        // Defined so pages can call it everywhere; desktop has no haptics to play.
     } else {
         host_.log("unknown bridge message: " + name);
     }
@@ -114,35 +155,29 @@ void Session::handlePaymentFailure() {
     host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE, "");
 }
 
-void Session::handlePurchaseProcessing() {
+// lock() / unlock(): the page holds the card open while a payment is submitted. As on mobile
+// 3.x, the host is not told; it only refuses user dismissal and window.close() meanwhile.
+void Session::handleLock() {
     if (finished_) {
         return;
     }
     purchaseProcessing_ = true;
-    host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_PURCHASE_PROCESSING, "");
 }
 
-void Session::handleProcessingCompleted() {
+void Session::handleUnlock() {
     if (finished_) {
         return;
     }
     purchaseProcessing_ = false;
-    host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_PROCESSING_COMPLETED, "");
 }
 
-// The session is finished and its surface closed before the opt-in callback runs, so an
-// integrator may open the next checkout from inside it; dialogDismissed follows once (the
-// Android ordering: optInResponse, then dialogDismissed).
-void Session::handleOptIn(const std::string &optInType) {
-    if (finished_) {
+// expand() / collapse(): the page selects the expanded or resting height; repeats change nothing.
+void Session::handleExpand(bool expanded) {
+    if (finished_ || expanded_ == expanded) {
         return;
     }
-    finishWithoutDismissEvent();
-    host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_OPT_IN_RESPONSE, optInType);
-    if (!dismissEmitted_) {
-        dismissEmitted_ = true;
-        host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED, "");
-    }
+    expanded_ = expanded;
+    host_.applyExpanded(expanded);
 }
 
 // window.close honours the processing lock but not allowDismiss, as on mobile.
@@ -153,17 +188,32 @@ void Session::handleWindowClose() {
     finishWithDismissEvent();
 }
 
-void Session::handleExternalPayment(const std::string &rawUrl) {
+// externalBrowser(url, {keepOpen}). By default the card closes without dialogDismissed and the
+// system browser opens. With keepOpen the browser opens and the card stays for the player's
+// return; the event is then informational and the card ends with its own events. Desktop never
+// reports the browser closing.
+void Session::handleExternalPayment(const std::string &payload) {
     if (finished_) {
         return;
+    }
+    std::string rawUrl = payload;
+    bool keepOpen = false;
+    if (json::isObject(payload)) {
+        rawUrl = json::getString(payload, "url", "");
+        keepOpen = json::getBool(payload, "keepOpen", false);
     }
     std::string normalized;
     if (!url::normalizeExternalPaymentUrl(rawUrl, normalized)) {
         // Scheme only: the rejected value may carry signed query data.
-        host_.log("openExternalBrowser rejected, scheme " + url::scheme(url::trim(rawUrl)));
+        host_.log("externalBrowser rejected, scheme " + url::scheme(url::trim(rawUrl)));
         return;
     }
     std::string themed = themedUrl(normalized);
+    if (keepOpen) {
+        host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT, themed);
+        host_.openSystemBrowser(themed);
+        return;
+    }
     purchaseProcessing_ = false;
     finishWithoutDismissEvent();
     host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT, themed);
@@ -267,9 +317,42 @@ void Session::handlePageFinished(double loadTimeMs) {
         return;
     }
     pageLoadedEmitted_ = true;
+    pageLoadedAt_ = host_.nowUnixMs();
+    pageLoadTimeMs_ = loadTimeMs < 0 ? 0 : std::floor(loadTimeMs + 0.5);
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.0f", loadTimeMs < 0 ? 0.0 : std::floor(loadTimeMs + 0.5));
     host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED, buf);
+}
+
+std::string Session::telemetryJson(const TelemetryFacts &f) {
+    if (firstTelemetryCallAt_ < 0) {
+        firstTelemetryCallAt_ = host_.nowUnixMs();
+    }
+    // Keys in the order iOS and Android send them (docs/stash-sdk-js.md, Telemetry).
+    std::string out = "{";
+    out += "\"schemaVersion\":1";
+    out += ",\"platform\":" + jsonString(f.platform);
+    out += ",\"hardware\":{\"manufacturer\":" + jsonString(f.manufacturer) + ",\"model\":" + jsonString(f.model) +
+           ",\"memoryBytes\":" + jsonInteger(f.memoryBytes) + "}";
+    out += ",\"os\":{\"version\":" + jsonString(f.osVersion) + ",\"apiLevel\":null}";
+    out += ",\"app\":{\"id\":" + jsonString(f.appId) + ",\"version\":" + jsonString(f.appVersion) +
+           ",\"build\":" + jsonString(f.appBuild) + ",\"targetSdkVersion\":null}";
+    out += ",\"runtime\":{\"sdkVersion\":" + json::quote(STASH_NATIVE_DESKTOP_VERSION) +
+           ",\"webViewEngine\":" + jsonString(f.webViewEngine) + ",\"webViewPackage\":null,\"webViewVersion\":" +
+           jsonString(f.webViewVersion) + "}";
+    // Desktop has no on-screen keyboard, orientation preference, safe area or fold to report.
+    out += ",\"presentation\":{\"state\":" + json::quote(expanded_ ? "expanded" : "resting") +
+           ",\"keyboardVisible\":null,\"window\":" + jsonSize(f.windowWidth, f.windowHeight) +
+           ",\"card\":" + jsonSize(f.cardWidth, f.cardHeight) +
+           ",\"safeAreaInsets\":{\"top\":null,\"right\":null,\"bottom\":null,\"left\":null}" +
+           ",\"fold\":{\"state\":null,\"orientation\":null,\"separating\":null}" +
+           ",\"orientationPreference\":null,\"portraitApplied\":null,\"multiWindow\":null}";
+    out += ",\"power\":{\"lowPowerMode\":" + jsonBool(f.lowPowerMode) + ",\"thermalState\":" + jsonString(f.thermalState) + "}";
+    out += ",\"timing\":{\"firstCallAt\":" + jsonInteger(firstTelemetryCallAt_) + ",\"pageLoadStartedAt\":" +
+           jsonInteger(openedAt_) + ",\"pageLoadedAt\":" + jsonInteger(pageLoadedAt_) + ",\"pageLoadTimeMs\":" +
+           jsonNumber(pageLoadTimeMs_) + "}";
+    out += "}";
+    return out;
 }
 
 void Session::handleNetworkError() {

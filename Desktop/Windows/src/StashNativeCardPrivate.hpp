@@ -104,6 +104,8 @@ public:
     // Standalone top-level window (editor play mode / no host window).
     void presentStandalone(const SurfaceConfig &config, uint32_t cardArgb);
 
+    // The window the card is shown over: the host, or the standalone window.
+    HWND hostWindow() const { return host_ != nullptr ? host_ : standalone_; }
     // Parent HWND and bounds for the WebView2 controller.
     HWND webViewParent() const;
     RECT webViewBounds() const;

@@ -47,14 +47,13 @@ public:
     virtual void onPaymentFailure() {}
     // User dismissed the checkout, or the page called window.close().
     virtual void onDialogDismissed() {}
-    virtual void onOptInResponse(const std::string &optInType) { (void)optInType; }
     virtual void onPageLoaded(double loadTimeMs) { (void)loadTimeMs; }
     // The dialog is dismissed before this is called.
     virtual void onNetworkError() {}
-    // Checkout closed without onDialogDismissed and the themed URL opened in the system browser.
+    // The page called externalBrowser(url): by default the checkout closed without
+    // onDialogDismissed and the themed URL opened in the system browser. With keepOpen the card
+    // stays open and this is informational. Desktop does not report the browser closing.
     virtual void onExternalPayment(const std::string &url) { (void)url; }
-    virtual void onPurchaseProcessing() {}
-    virtual void onProcessingCompleted() {}
 };
 
 namespace detail {
@@ -133,18 +132,12 @@ inline void dispatchEvent(StashNativeCardListener *listener, const char *type, c
         listener->onPaymentFailure();
     } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED) == 0) {
         listener->onDialogDismissed();
-    } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_OPT_IN_RESPONSE) == 0) {
-        listener->onOptInResponse(value);
     } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED) == 0) {
         listener->onPageLoaded(std::strtod(value.c_str(), nullptr));
     } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR) == 0) {
         listener->onNetworkError();
     } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT) == 0) {
         listener->onExternalPayment(value);
-    } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_PURCHASE_PROCESSING) == 0) {
-        listener->onPurchaseProcessing();
-    } else if (std::strcmp(type, STASH_NATIVE_DESKTOP_EVENT_PROCESSING_COMPLETED) == 0) {
-        listener->onProcessingCompleted();
     }
 }
 

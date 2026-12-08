@@ -319,13 +319,9 @@ static void StashAddTimerToMainRunLoop(NSTimer *timer) {
         return;
     }
     STASH_DESKTOP_LOG(@"StashNativeDesktop: load failed %@ (%ld)", error.domain, (long)error.code);
-    // Until a page finished there is nothing on screen to keep: a body that fails while it is
-    // still arriving is a network error, not a dismissal.
-    if (!_pageFinished) {
-        session->handleNetworkError();
-    } else {
-        session->dismiss();
-    }
+    // A connection lost before or after the page finished ends the checkout as a network error,
+    // as on mobile 3.x: the page cannot reach Stash any more, which is not the player's dismissal.
+    session->handleNetworkError();
     [_core refreshStateMirrors];
 }
 
@@ -506,6 +502,18 @@ static void StashAddTimerToMainRunLoop(NSTimer *timer) {
         return;
     }
     [_core handleMessageNamed:message.name body:message.body fromWebView:message.webView];
+}
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id _Nullable reply, NSString *_Nullable errorMessage))replyHandler {
+    (void)userContentController;
+    NSString *json = message.frameInfo.isMainFrame ? [_core telemetryJSONFromWebView:message.webView] : nil;
+    if (json) {
+        replyHandler(json, nil);
+    } else {
+        replyHandler(nil, @"Stash telemetry is unavailable");
+    }
 }
 
 @end

@@ -82,7 +82,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// The one WKScriptMessageHandler, registered on every webview the core creates (prewarmed
 /// included). Routes messages from the live webview to the current session.
-@interface StashDesktopMessageProxy : NSObject <WKScriptMessageHandler>
+@interface StashDesktopMessageProxy : NSObject <WKScriptMessageHandler, WKScriptMessageHandlerWithReply>
 
 - (instancetype)initWithCore:(StashDesktopCore *)core;
 
@@ -129,6 +129,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// From the message proxy.
 - (void)handleMessageNamed:(NSString *)name body:(nullable id)body fromWebView:(nullable WKWebView *)webView;
+
+/// getTelemetry() from the live webview's top document: the snapshot JSON, or nil when no
+/// session is presenting that webview.
+- (nullable NSString *)telemetryJSONFromWebView:(WKWebView *)webView;
 
 /// Called by the session host when the session closes its surface.
 - (void)closeSurface;

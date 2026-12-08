@@ -91,15 +91,25 @@ final class ProofRunner {
         return out
     }
 
+    /// The validation page's own verdict on stash_sdk, carried in the paymentSuccess payload.
+    private func bridgeResult() -> String {
+        guard let payload = EventLog.shared.entries.first(where: { $0.type == "paymentSuccess" })?.payload,
+              let range = payload.range(of: "\"bridge\":\"") else { return "no bridge result" }
+        return String(payload[range.upperBound...].prefix { $0 != "\"" })
+    }
+
     private func evaluate() {
         let types = collapsedTypes()
         let presented = StashNativeCard.sharedInstance().isCurrentlyPresented
         switch mode {
         case "local":
-            let expected = ["navigation", "pageLoaded", "purchaseProcessing", "paymentSuccess"]
+            // lock() reports nothing to the host; the page's own bridge checks ride on the result.
+            let expected = ["navigation", "pageLoaded", "paymentSuccess"]
             if types.count >= expected.count {
-                let passed = Array(types.prefix(expected.count)) == expected && !presented
-                finish(passed, passed ? "bridge round trip completed, checkout closed" : "unexpected sequence")
+                let bridge = bridgeResult()
+                let passed = Array(types.prefix(expected.count)) == expected && !presented && bridge.hasPrefix("ok")
+                finish(passed, passed ? "bridge round trip completed (\(bridge)), checkout closed"
+                                      : "unexpected sequence or bridge check: \(bridge)")
             } else if types.contains("networkError") {
                 finish(false, "network error")
             }

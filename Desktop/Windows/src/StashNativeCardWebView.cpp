@@ -6,9 +6,12 @@
 #include "StashNativeCardPrivate.hpp"
 
 #include <shlobj.h>
+#include <shlwapi.h>
+#include <winver.h>
 
 #include <vector>
 
+#include "StashDesktopJson.h"
 #include "StashDesktopTheme.h"
 #include "StashDesktopUrl.h"
 #include "StashDesktopWebMessage.hpp"
@@ -238,13 +241,88 @@ void registerScript(ICoreWebView2 *webView, const std::string &script, bool isSd
     }
 }
 
+std::string readMachineString(const wchar_t *key, const wchar_t *name) {
+    wchar_t value[256] = {0};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS) {
+        return std::string();
+    }
+    return narrow(value);
+}
+
+// What getTelemetry() reports about this machine, the game and the card. Unknown stays empty.
+TelemetryFacts gatherTelemetryFacts() {
+    TelemetryFacts f;
+    f.platform = "windows";
+    f.webViewEngine = "webview2";
+    const wchar_t *bios = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    f.manufacturer = readMachineString(bios, L"SystemManufacturer");
+    f.model = readMachineString(bios, L"SystemProductName");
+    MEMORYSTATUSEX memory = {};
+    memory.dwLength = sizeof(memory);
+    if (GlobalMemoryStatusEx(&memory)) {
+        f.memoryBytes = static_cast<int64_t>(memory.ullTotalPhys);
+    }
+    // GetVersionEx reports the manifest's view of Windows; RtlGetVersion the real one.
+    using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto rtlGetVersion = ntdll != nullptr ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+    OSVERSIONINFOW os = {};
+    os.dwOSVersionInfoSize = sizeof(os);
+    if (rtlGetVersion != nullptr && rtlGetVersion(&os) == 0) {
+        f.osVersion = std::to_string(os.dwMajorVersion) + "." + std::to_string(os.dwMinorVersion) + "." +
+                      std::to_string(os.dwBuildNumber);
+    }
+    wchar_t path[MAX_PATH] = {0};
+    if (GetModuleFileNameW(nullptr, path, MAX_PATH) > 0) {
+        f.appId = narrow(PathFindFileNameW(path));
+        DWORD ignored = 0;
+        DWORD size = GetFileVersionInfoSizeW(path, &ignored);
+        std::vector<BYTE> data(size);
+        VS_FIXEDFILEINFO *fixed = nullptr;
+        UINT length = 0;
+        if (size > 0 && GetFileVersionInfoW(path, 0, size, data.data()) &&
+            VerQueryValueW(data.data(), L"\\", reinterpret_cast<void **>(&fixed), &length) && fixed != nullptr) {
+            f.appVersion = std::to_string(HIWORD(fixed->dwProductVersionMS)) + "." + std::to_string(LOWORD(fixed->dwProductVersionMS)) +
+                           "." + std::to_string(HIWORD(fixed->dwProductVersionLS));
+            f.appBuild = std::to_string(LOWORD(fixed->dwFileVersionLS));
+        }
+    }
+    LPWSTR browser = nullptr;
+    if (g.environment != nullptr && SUCCEEDED(g.environment->get_BrowserVersionString(&browser)) && browser != nullptr) {
+        f.webViewVersion = narrow(browser);
+        CoTaskMemFree(browser);
+    }
+    // Sizes in DIPs, the desktop counterpart of points.
+    HWND host = Core::instance().presenter().hostWindow();
+    double scale = host != nullptr ? GetDpiForWindow(host) / 96.0 : 1.0;
+    if (scale <= 0) {
+        scale = 1.0;
+    }
+    RECT client = {};
+    if (host != nullptr && GetClientRect(host, &client)) {
+        f.windowWidth = (client.right - client.left) / scale;
+        f.windowHeight = (client.bottom - client.top) / scale;
+    }
+    RECT bounds = {};
+    if (g.controller != nullptr && SUCCEEDED(g.controller->get_Bounds(&bounds))) {
+        f.cardWidth = (bounds.right - bounds.left) / scale;
+        f.cardHeight = (bounds.bottom - bounds.top) / scale;
+    }
+    SYSTEM_POWER_STATUS power = {};
+    if (GetSystemPowerStatus(&power)) {
+        f.lowPowerMode = power.SystemStatusFlag == 1 ? 1 : 0;
+    }
+    return f;
+}
+
 void wireWebView(ICoreWebView2 *webView) {
     EventRegistrationToken token;
     unsigned long id = g.sessionId;
 
     addHandler(&ICoreWebView2::add_WebMessageReceived, webView,
         STASH_CALLBACK(ICoreWebView2WebMessageReceivedEventHandler, ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *,
-                       ([id](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
+                       ([id](ICoreWebView2 *sender, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
                            Session *session = Core::instance().sessionForId(id);
                            if (session == nullptr) {
                                return S_OK;
@@ -259,8 +337,18 @@ void wireWebView(ICoreWebView2 *webView) {
                                std::string type;
                                std::string payload;
                                if (parseWebMessage(narrow(json), type, payload)) {
-                                   session->handleMessage(type, payload);
-                                   Core::instance().refreshStateMirrors();
+                                   if (type == STASH_SDK_MSG_TELEMETRY) {
+                                       // getTelemetry() waits for this reply; it needs no session change.
+                                       std::string id;
+                                       if (!stash::desktop::json::getRaw(payload, "id", id)) {
+                                           id = "0";
+                                       }
+                                       std::string snapshot = session->telemetryJson(gatherTelemetryFacts());
+                                       sender->PostWebMessageAsJson(widen(telemetryReplyMessage(id, &snapshot)).c_str());
+                                   } else {
+                                       session->handleMessage(type, payload);
+                                       Core::instance().refreshStateMirrors();
+                                   }
                                }
                                CoTaskMemFree(json);
                            }
@@ -364,11 +452,9 @@ void wireWebView(ICoreWebView2 *webView) {
                            }
                            if (!success || (first && httpStatus >= 400)) {
                                debugLog("navigation failed status=%d http=%d first=%d", static_cast<int>(status), httpStatus, first ? 1 : 0);
-                               if (first) {
-                                   session->handleNetworkError();
-                               } else {
-                                   session->dismiss();
-                               }
+                               // A connection lost before or after the first page ends the checkout as a
+                               // network error, as on mobile 3.x, not as the player's dismissal.
+                               session->handleNetworkError();
                                Core::instance().refreshStateMirrors();
                                return S_OK;
                            }
