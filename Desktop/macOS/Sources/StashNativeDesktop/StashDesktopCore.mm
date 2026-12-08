@@ -8,6 +8,8 @@
 
 #import "StashNativeCardPrivate.h"
 
+#include <sys/sysctl.h>
+
 #include "StashDesktopTheme.h"
 #include "StashDesktopUrl.h"
 #include "StashSdkScript.h"
@@ -16,12 +18,13 @@ using stash::desktop::Presentation;
 using stash::desktop::Session;
 using stash::desktop::SessionHost;
 using stash::desktop::SurfaceConfig;
+using stash::desktop::TelemetryFacts;
 
 static NSArray<NSString *> *StashMessageNames(void) {
     return @[
-        @STASH_SDK_MSG_PAYMENT_SUCCESS, @STASH_SDK_MSG_PAYMENT_FAILURE, @STASH_SDK_MSG_PURCHASE_PROCESSING,
-        @STASH_SDK_MSG_PROCESSING_COMPLETED, @STASH_SDK_MSG_OPTIN, @STASH_SDK_MSG_EXPAND, @STASH_SDK_MSG_COLLAPSE,
-        @STASH_SDK_MSG_EXTERNAL_PAYMENT, @STASH_SDK_MSG_OPEN_LINK, @STASH_SDK_MSG_WINDOW_CLOSE
+        @STASH_SDK_MSG_PAYMENT_SUCCESS, @STASH_SDK_MSG_PAYMENT_FAILURE, @STASH_SDK_MSG_LOCK, @STASH_SDK_MSG_UNLOCK,
+        @STASH_SDK_MSG_EXPAND, @STASH_SDK_MSG_COLLAPSE, @STASH_SDK_MSG_EXTERNAL_PAYMENT, @STASH_SDK_MSG_OPEN_LINK,
+        @STASH_SDK_MSG_TRIGGER_HAPTIC, @STASH_SDK_MSG_WINDOW_CLOSE
     ];
 }
 
@@ -167,6 +170,56 @@ private:
     });
 }
 
+#pragma mark - Telemetry
+
+static std::string StashTelemetryText(NSString *value) {
+    return value.length ? std::string(value.UTF8String ?: "") : std::string();
+}
+
+- (nullable NSString *)telemetryJSONFromWebView:(WKWebView *)webView {
+    Session *session = _session.get();
+    if (!session || !webView || webView != _liveWebView || session->isFinished()) {
+        return nil;
+    }
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    TelemetryFacts facts;
+    facts.platform = "macos";
+    facts.manufacturer = "Apple";
+    char model[256] = {0};
+    size_t length = sizeof(model) - 1;
+    if (sysctlbyname("hw.model", model, &length, NULL, 0) == 0) {
+        facts.model = model;
+    }
+    facts.memoryBytes = process.physicalMemory ? (int64_t)process.physicalMemory : -1;
+    NSOperatingSystemVersion os = process.operatingSystemVersion;
+    facts.osVersion = StashTelemetryText([NSString stringWithFormat:@"%ld.%ld.%ld", (long)os.majorVersion,
+                                                                    (long)os.minorVersion, (long)os.patchVersion]);
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    facts.appId = StashTelemetryText(NSBundle.mainBundle.bundleIdentifier);
+    facts.appVersion = StashTelemetryText(info[@"CFBundleShortVersionString"]);
+    facts.appBuild = StashTelemetryText(info[@"CFBundleVersion"]);
+    facts.webViewEngine = "webkit";
+    facts.webViewVersion = StashTelemetryText([NSBundle bundleForClass:WKWebView.class].infoDictionary[@"CFBundleVersion"]);
+    NSView *content = webView.window.contentView;
+    if (content) {
+        facts.windowWidth = content.bounds.size.width;
+        facts.windowHeight = content.bounds.size.height;
+    }
+    facts.cardWidth = webView.bounds.size.width;
+    facts.cardHeight = webView.bounds.size.height;
+    if (@available(macOS 12.0, *)) {
+        facts.lowPowerMode = process.lowPowerModeEnabled ? 1 : 0;
+    }
+    switch (process.thermalState) {
+        case NSProcessInfoThermalStateNominal: facts.thermalState = "nominal"; break;
+        case NSProcessInfoThermalStateFair: facts.thermalState = "fair"; break;
+        case NSProcessInfoThermalStateSerious: facts.thermalState = "serious"; break;
+        case NSProcessInfoThermalStateCritical: facts.thermalState = "critical"; break;
+    }
+    std::string json = session->telemetryJson(facts);
+    return [[NSString alloc] initWithBytes:json.data() length:json.size() encoding:NSUTF8StringEncoding];
+}
+
 #pragma mark - Web views
 
 - (WKWebView *)makeWebView {
@@ -177,6 +230,9 @@ private:
     for (NSString *name in StashMessageNames()) {
         [controller addScriptMessageHandler:_messageProxy name:name];
     }
+    // getTelemetry() resolves with the handler's reply.
+    [controller addScriptMessageHandlerWithReply:_messageProxy contentWorld:WKContentWorld.pageWorld
+                                            name:@STASH_SDK_MSG_TELEMETRY];
     WKUserScript *sdkScript = [[WKUserScript alloc] initWithSource:@STASH_SDK_SCRIPT_WEBKIT
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES];

@@ -27,7 +27,7 @@ Each cell is one flow through one engine on one OS, against a real staging check
 | Play mode (editor): window presentation | | | | |
 | Domain reload with the card open (Unity) | | | n/a | n/a |
 
-Expected event sequence for a completed purchase: `navigation -> pageLoaded -> purchaseProcessing -> paymentSuccess` with the order payload, `isCurrentlyPresented` false afterwards. PayPal: the checkout navigates to paypal.com and back inside the card (full-page redirect), no `externalPayment` event.
+Expected event sequence for a completed purchase: `navigation -> pageLoaded -> paymentSuccess` with the order payload (the page's `lock()` reports nothing to the host), `isCurrentlyPresented` false afterwards. PayPal: the checkout navigates to paypal.com and back inside the card (full-page redirect), no `externalPayment` event.
 
 ## Generating Staging Links
 

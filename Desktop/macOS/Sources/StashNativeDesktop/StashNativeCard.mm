@@ -131,10 +131,6 @@ static void StashRunOnMain(dispatch_block_t block) {
         if ([delegate respondsToSelector:@selector(stashNativeCardDidDismiss)]) {
             [delegate stashNativeCardDidDismiss];
         }
-    } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_OPT_IN_RESPONSE]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidReceiveOptIn:)]) {
-            [delegate stashNativeCardDidReceiveOptIn:payload];
-        }
     } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED]) {
         if ([delegate respondsToSelector:@selector(stashNativeCardDidLoadPage:)]) {
             [delegate stashNativeCardDidLoadPage:std::strtod(payload.UTF8String ?: "0", nullptr)];
@@ -148,8 +144,8 @@ static void StashRunOnMain(dispatch_block_t block) {
             [delegate stashNativeCardDidRequestExternalPaymentWithURL:payload];
         }
     }
-    // purchaseProcessing / processingCompleted and the diagnostics have no delegate method; they
-    // are observable through isPurchaseProcessing and the C ABI callback.
+    // The diagnostics have no delegate method; they reach the C ABI callback only. The page's
+    // lock() is observable through isPurchaseProcessing.
 }
 
 @end

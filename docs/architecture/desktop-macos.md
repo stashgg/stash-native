@@ -45,24 +45,25 @@ Declared in [`StashNativeCard.h`](https://github.com/stashgg/stash-native/blob/m
 - `-openCardWithURL:configJSON:` (the wrapper JSON contract, including the desktop-only keys)
 - `-dismiss`, `-resetPresentationState`, `-prewarm`, `-shutdown`
 
-Delegate callbacks: `stashNativeCardDidCompletePaymentWithOrder:`, `stashNativeCardDidFailPayment`, `stashNativeCardDidDismiss`, `stashNativeCardDidReceiveOptIn:`, `stashNativeCardDidLoadPage:`, `stashNativeCardDidEncounterNetworkError`, `stashNativeCardDidRequestExternalPaymentWithURL:`. There is no browser-closed callback on desktop.
+Delegate callbacks: `stashNativeCardDidCompletePaymentWithOrder:`, `stashNativeCardDidFailPayment`, `stashNativeCardDidDismiss`, `stashNativeCardDidLoadPage:`, `stashNativeCardDidEncounterNetworkError`, `stashNativeCardDidRequestExternalPaymentWithURL:`. There is no browser-closed callback on desktop.
 
 C ABI: see [Windows Implementation](desktop-windows.md#c-abi) for the export list; it is identical here. Every call is marshalled to the main queue; the state reads are atomic.
 
 ## Injection And Bridge Model
 
-The script is [`Desktop/shared/StashSdkScript.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashSdkScript.h) with the WebKit prelude (`window.webkit.messageHandlers[name].postMessage`), installed as a `WKUserScript` at document start, main frame only. One `StashDesktopMessageProxy` is registered for all ten handler names on every webview the core creates (the prewarmed one included) and routes messages from the live webview to the current session.
+The script is [`Desktop/shared/StashSdkScript.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashSdkScript.h) with the WebKit prelude (`window.webkit.messageHandlers[name].postMessage`), installed as a `WKUserScript` at document start, main frame only. One `StashDesktopMessageProxy` is registered for every handler name on every webview the core creates (the prewarmed one included), takes messages from the main frame of the live webview only, and routes them to the current session. `getTelemetry()` uses a reply handler (`WKScriptMessageHandlerWithReply`) that answers with the session's snapshot.
 
-| JS entry | Handler name (`STASH_SDK_MSG_*`) |
+| JS entry ([`docs/stash-sdk-js.md`](../stash-sdk-js.md)) | Handler name (`STASH_SDK_MSG_*`) |
 |----------|------|
 | `onPaymentSuccess` | `stashPaymentSuccess` |
 | `onPaymentFailure` | `stashPaymentFailure` |
-| `onPurchaseProcessing` | `stashPurchaseProcessing` |
-| `onProcessingCompleted` | `stashProcessingCompleted` |
-| `setPaymentChannel` | `stashOptin` |
-| `expand`, `collapse` | `stashExpand`, `stashCollapse` (no-ops on desktop) |
-| `openExternalBrowser` | `stashExternalPayment` |
+| `lock` (alias `onPurchaseProcessing`) | `stashPurchaseProcessing` |
+| `unlock` (alias `onProcessingCompleted`) | `stashProcessingCompleted` |
+| `expand`, `collapse` | `stashExpand`, `stashCollapse` |
+| `externalBrowser` (alias `openExternalBrowser`) | `stashExternalPayment`, with `{url, keepOpen}` |
 | `openLink` | `stashOpenLink` |
+| `triggerHaptic` | `stashTriggerHaptic` (nothing to play on desktop) |
+| `getTelemetry` | `stashTelemetry` (reply handler) |
 | `window.close` | `stashWindowClose` |
 
 Dispatch is `Session::handleMessage` in [`StashDesktopSession.cpp`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashDesktopSession.cpp), shared with Windows.
@@ -102,7 +103,7 @@ The core owns one `Session` per presentation; the session keeps living until the
 - Stall reload after `kStallRetrySeconds` (1.25 s) up to `kMaxStallReloads` (2), not armed for `file://` checkouts; hard deadline `kNetworkDeadlineSeconds` (15 s). Constants in [`StashDesktopConfig.h`](https://github.com/stashgg/stash-native/blob/main/Desktop/shared/StashDesktopConfig.h).
 - Main-frame HTTP status >= 400 before the first finished page (the first document or anything it navigates to on its own): `networkError`; after a finished page an HTTP error document is shown like any page. Redirect statuses keep the timers armed; any other response marks the initial load complete. `file:` / `data:` commits do the same. A main-frame response WebKit would download (an unshowable type or `Content-Disposition: attachment`) or hand to a plugin is refused: `networkError` before the first finished page, the shown page stays afterwards; a download WebKit starts on its own (error 102) is classified the same way.
 - `pageLoaded(ms)` on the first finished main-frame navigation of the presentation.
-- Load failures before the first finished page: `networkError` (a body that fails while still arriving included); afterwards: dismiss (`dialogDismissed`), as on iOS. After a web-content process death the reload counts as a first load again. `NSURLErrorCancelled` is ignored.
+- Load failures, before or after the first finished page (a body that fails while still arriving included): `networkError`, as on mobile 3.x. After a web-content process death the reload counts as a first load again. `NSURLErrorCancelled` is ignored.
 - Web-content process death: `webProcessCrashed` with `reloading` before the one reload, `terminal` before the `networkError` on a second death.
 - JavaScript `alert` / `confirm` / `prompt` run as sheets on the presenting window; dismiss, reset, shutdown and the host window closing end an open sheet as cancelled. Esc dismisses only from the presenting window and never while a sheet is attached to it.
 - The attached host window closing ends the session with `dialogDismissed`, so a later open is not refused as already presented.

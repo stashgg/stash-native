@@ -61,6 +61,21 @@ static bool hasShape(const std::wstring &folder, const std::wstring &prefix) {
     return true;
 }
 
+// getTelemetry()'s answer: the snapshot as a JSON string, keyed to the page's request id.
+static void testTelemetryReply() {
+    using stash::desktop::win::telemetryReplyMessage;
+    std::string snapshot = "{\"schemaVersion\":1}";
+    std::string reply = telemetryReplyMessage("7", &snapshot);
+    CHECK(reply == "{\"type\":\"stashTelemetryReply\",\"id\":7,\"json\":\"{\\\"schemaVersion\\\":1}\"}");
+    CHECK(stash::desktop::json::isObject(reply));
+    CHECK(stash::desktop::json::getString(reply, "json", "") == snapshot);
+    // No snapshot: null, so the page's promise rejects.
+    CHECK(telemetryReplyMessage("8", nullptr) == "{\"type\":\"stashTelemetryReply\",\"id\":8,\"json\":null}");
+    // The id comes from the page: anything but a plain integer becomes 0.
+    CHECK(telemetryReplyMessage("1,\"x\":2", nullptr).find("\"id\":0,") != std::string::npos);
+    CHECK(telemetryReplyMessage("", nullptr).find("\"id\":0,") != std::string::npos);
+}
+
 static void testUserDataFolder() {
     std::wstring alpha = userDataFolderFor(L"C:\\Users\\me\\AppData\\Local", L"C:\\Games\\Alpha\\Game.exe");
     std::wstring beta = userDataFolderFor(L"C:\\Users\\me\\AppData\\Local", L"D:\\Games\\Beta\\Game.exe");
@@ -85,12 +100,9 @@ struct RecordingListener : stash::StashNativeCardListener {
     void onPaymentSuccess(const std::string &order) override { last = "success:" + order; }
     void onPaymentFailure() override { last = "failure"; }
     void onDialogDismissed() override { last = "dismissed"; }
-    void onOptInResponse(const std::string &type) override { last = "optin:" + type; }
     void onPageLoaded(double ms) override { last = "loaded"; loadTime = ms; }
     void onNetworkError() override { last = "network"; }
     void onExternalPayment(const std::string &url) override { last = "external:" + url; }
-    void onPurchaseProcessing() override { last = "processing"; }
-    void onProcessingCompleted() override { last = "completed"; }
 };
 
 static void testFacade() {
@@ -163,8 +175,8 @@ static void testFacade() {
     CHECK(listener.last == "external:https://x/?theme=dark");
     stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_NAVIGATION, "https://x/");
     CHECK(listener.last == "external:https://x/?theme=dark");
-    stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_PROCESSING_COMPLETED, nullptr);
-    CHECK(listener.last == "completed");
+    stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE, nullptr);
+    CHECK(listener.last == "failure");
     stash::detail::dispatchEvent(nullptr, STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE, "");
 }
 
@@ -185,6 +197,7 @@ static void testAbiThroughDll() {
 
 int main() {
     testWebMessageParsing();
+    testTelemetryReply();
     testUserDataFolder();
     testFacade();
     testAbiThroughDll();

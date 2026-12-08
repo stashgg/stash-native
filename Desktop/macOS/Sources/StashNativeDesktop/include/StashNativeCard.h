@@ -78,30 +78,27 @@ typedef NS_ENUM(NSInteger, StashNativeCardPresentation) {
 - (void)stashNativeCardDidDismiss;
 
 /**
- * Called when an opt-in response is received.
- * @param optinType The type of opt-in response
- */
-- (void)stashNativeCardDidReceiveOptIn:(NSString *)optinType;
-
-/**
  * Called when the checkout page finishes loading.
  * @param loadTimeMs The page load time in milliseconds
  */
 - (void)stashNativeCardDidLoadPage:(double)loadTimeMs;
 
 /**
- * Called when the checkout could not be shown: no network connection, a load failure, an HTTP
- * error or a download response before the first page finished, the 15 second timeout, a
- * policy block before the first page, or a web-content process death that the one automatic
- * reload could not recover from (which can happen after stashNativeCardDidLoadPage:).
- * The dialog is automatically dismissed before this callback is invoked.
+ * Called when checkout ends because of a network error: no network connection, a load failure
+ * (also after the page loaded), an HTTP error or a download response before the first page
+ * finished, the 15 second timeout, a policy block before the first page, or a web-content
+ * process death that the one automatic reload could not recover from. The dialog is dismissed
+ * before this callback is invoked and \c stashNativeCardDidDismiss is not emitted.
  */
 - (void)stashNativeCardDidEncounterNetworkError;
 
 /**
- * Called when the checkout page calls \c window.stash_sdk.openExternalBrowser(url). The SDK closes the
- * checkout without invoking \c stashNativeCardDidDismiss, then opens the URL in the system browser
- * (same behavior as \c -openBrowserWithURL:). The \c url string includes the theme query parameter.
+ * Called when the checkout page calls \c window.stash_sdk.externalBrowser(url, {keepOpen}). By default
+ * the SDK closes the checkout without invoking \c stashNativeCardDidDismiss, then opens the URL in the
+ * system browser (same behavior as \c -openBrowserWithURL:). With \c keepOpen the browser opens and the
+ * card stays open for the player's return; this callback is then informational and the card ends with
+ * its own events. Desktop does not report the browser closing. The \c url string includes the theme
+ * query parameter.
  */
 - (void)stashNativeCardDidRequestExternalPaymentWithURL:(NSString *)url
     NS_SWIFT_NAME(stashNativeCardDidRequestExternalPayment(with:));

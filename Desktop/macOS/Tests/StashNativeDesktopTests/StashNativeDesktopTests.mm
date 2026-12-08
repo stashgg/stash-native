@@ -110,7 +110,8 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
 - (void)testWebKitScriptUsesMessageHandlers {
     std::string script = STASH_SDK_SCRIPT_WEBKIT;
     XCTAssertTrue(script.find("window.webkit.messageHandlers[n].postMessage(d)") != std::string::npos);
-    XCTAssertTrue(script.find("window.stash_sdk.openLink") != std::string::npos);
+    XCTAssertTrue(script.find("s.openLink=") != std::string::npos);
+    XCTAssertTrue(script.find("messageHandlers." STASH_SDK_MSG_TELEMETRY ".postMessage({})") != std::string::npos);
 }
 
 // An attached presentation ends with its host window; a later open must not be refused.
@@ -281,6 +282,47 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
     }
     XCTAssertEqual(std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS)), 0);
     XCTAssertEqual(std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE)), 1);
+    StashNativeDesktop_SetEventCallback(nullptr, nullptr);
+    [card resetPresentationState];
+    card.hostWindow = nil;
+    [window close];
+}
+
+// getTelemetry() resolves through the reply handler with the 3.x schema and this Mac's values.
+- (void)testGetTelemetryResolvesWithTheSnapshot {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 700)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    StashNativeCard *card = [StashNativeCard sharedInstance];
+    card.hostWindow = window;
+    gEventTypes.clear();
+    gLastEventPayload.clear();
+    StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+    NSString *page = @"<script>window.stash_sdk.getTelemetry().then(function(t){window.stash_sdk.onPaymentSuccess(t);},"
+                     @"function(e){window.stash_sdk.onPaymentFailure();});</script>";
+    NSString *url = [@"data:text/html," stringByAppendingString:
+        [page stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet]];
+    [card openCardWithURL:url config:nil];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while ([deadline timeIntervalSinceNow] > 0 && card.isCurrentlyPresented) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertEqual(gLastEventType, std::string(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS));
+    NSData *data = [NSData dataWithBytes:gLastEventPayload.data() length:gLastEventPayload.size()];
+    NSDictionary *telemetry = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    XCTAssertEqualObjects(telemetry[@"schemaVersion"], @1);
+    XCTAssertEqualObjects(telemetry[@"platform"], @"macos");
+    XCTAssertEqualObjects(telemetry[@"hardware"][@"manufacturer"], @"Apple");
+    XCTAssertTrue([telemetry[@"hardware"][@"memoryBytes"] longLongValue] > 0);
+    XCTAssertEqualObjects(telemetry[@"runtime"][@"sdkVersion"], @STASH_NATIVE_DESKTOP_VERSION);
+    XCTAssertEqualObjects(telemetry[@"runtime"][@"webViewEngine"], @"webkit");
+    XCTAssertEqualObjects(telemetry[@"presentation"][@"state"], @"resting");
+    XCTAssertTrue([telemetry[@"presentation"][@"window"][@"width"] doubleValue] > 0);
+    XCTAssertEqualObjects(telemetry[@"presentation"][@"keyboardVisible"], [NSNull null]);
+    XCTAssertTrue([telemetry[@"timing"][@"firstCallAt"] longLongValue] > 0);
     StashNativeDesktop_SetEventCallback(nullptr, nullptr);
     [card resetPresentationState];
     card.hostWindow = nil;

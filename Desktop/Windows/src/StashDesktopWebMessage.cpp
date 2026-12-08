@@ -6,10 +6,24 @@
 #include "StashDesktopWebMessage.hpp"
 
 #include "StashDesktopJson.h"
+#include "StashSdkScript.h"
 
 namespace stash {
 namespace desktop {
 namespace win {
+
+std::string telemetryReplyMessage(const std::string &idRaw, const std::string *snapshotJson) {
+    bool digits = !idRaw.empty() && idRaw.size() <= 15;
+    for (char c : idRaw) {
+        digits = digits && c >= '0' && c <= '9';
+    }
+    std::string out = "{\"type\":\"" STASH_SDK_MSG_TELEMETRY_REPLY "\",\"id\":";
+    out += digits ? idRaw : "0";
+    out += ",\"json\":";
+    out += snapshotJson != nullptr ? stash::desktop::json::quote(*snapshotJson) : "null";
+    out += "}";
+    return out;
+}
 
 bool parseWebMessage(const std::string &text, std::string &typeOut, std::string &payloadOut) {
     std::string json = text;

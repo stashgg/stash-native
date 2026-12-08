@@ -33,27 +33,52 @@
   </div>
 
   <div class="check">
+    <h2>stash_sdk bridge <span class="chip wait" id="c3">waiting</span></h2>
+    <p>The mobile 3.1 surface is defined and nothing older is: getTelemetry() resolves with the 3.x schema in the mobile key order; expand, collapse and triggerHaptic run; lock() holds the card while the result is reported.</p>
+  </div>
+
+  <div class="check">
     <h2>PSP popup handoff (PayPal shape) <span class="chip wait" id="c2">waiting</span></h2>
     <p>window.open a payment popup. A desktop host never renders it in the card: it hands the URL to the system browser (a local file target is refused), returns null to the page and keeps the checkout presented. window.opener round-trips are not available on desktop.</p>
     <button id="popupBtn">Open payment popup</button>
   </div>
 
 <script>
-  const results = { iframeChallenge: false, popupHandoff: false };
+  const results = { iframeChallenge: false, popupHandoff: false, bridge: null };
   let reported = false;
 
-  function send(handler, data) {
+  // The bridge as mobile 3.1 defines it (docs/stash-sdk-js.md); 3.0 removed setPaymentChannel.
+  const METHODS = ['onPaymentSuccess', 'onPaymentFailure', 'lock', 'unlock', 'onPurchaseProcessing',
+    'onProcessingCompleted', 'expand', 'collapse', 'externalBrowser', 'openExternalBrowser', 'openLink',
+    'triggerHaptic', 'getTelemetry'];
+  const TELEMETRY_KEYS = ['schemaVersion', 'platform', 'hardware', 'os', 'app', 'runtime', 'presentation', 'power', 'timing'];
+
+  async function checkBridge() {
     const sdk = window.stash_sdk;
-    if (sdk && handler === 'stashPurchaseProcessing') return sdk.onPurchaseProcessing();
-    if (sdk && handler === 'stashPaymentSuccess') return sdk.onPaymentSuccess(data);
-    console.log('stash_sdk unavailable (browser test)', handler, data);
+    if (!sdk) return 'no stash_sdk (browser test)';
+    const missing = METHODS.filter(name => typeof sdk[name] !== 'function');
+    if (missing.length) return 'missing ' + missing.join(',');
+    if ('setPaymentChannel' in sdk) return 'setPaymentChannel is still defined';
+    const telemetry = await sdk.getTelemetry();
+    if (Object.keys(telemetry).join() !== TELEMETRY_KEYS.join()) return 'telemetry keys ' + Object.keys(telemetry).join();
+    if (telemetry.schemaVersion !== 1) return 'telemetry schemaVersion ' + telemetry.schemaVersion;
+    sdk.expand();
+    sdk.collapse();
+    sdk.triggerHaptic('long');
+    return 'ok ' + telemetry.platform;
   }
 
-  function maybeReport() {
+  async function maybeReport() {
     if (reported || !(results.iframeChallenge && results.popupHandoff)) return;
     reported = true;
-    send('stashPurchaseProcessing');
-    send('stashPaymentSuccess', { matrix: results, source: 'stash_validation_matrix' });
+    try { results.bridge = await checkBridge(); } catch (e) { results.bridge = 'error ' + e; }
+    const chip = document.getElementById('c3');
+    chip.textContent = results.bridge.startsWith('ok') ? 'PASS' : results.bridge;
+    chip.className = results.bridge.startsWith('ok') ? 'chip pass' : 'chip wait';
+    const sdk = window.stash_sdk;
+    if (!sdk) return console.log('stash_sdk unavailable (browser test)', results);
+    sdk.lock();
+    sdk.onPaymentSuccess({ matrix: results, source: 'stash_validation_matrix' });
   }
 
   window.addEventListener('message', e => {

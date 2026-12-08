@@ -359,7 +359,6 @@ struct StatusListener : stash::StashNativeCardListener {
     void onPaymentSuccess(const std::string &order) override { setStatus("Payment success: " + (order.empty() ? "(no order)" : order)); }
     void onPaymentFailure() override { setStatus("Payment failed"); }
     void onDialogDismissed() override { setStatus("Dismissed"); }
-    void onOptInResponse(const std::string &type) override { setStatus("Opt-in: " + type); }
     void onPageLoaded(double ms) override { setStatus("Page loaded in " + std::to_string(static_cast<int>(ms)) + " ms"); }
     void onNetworkError() override { setStatus("Network error"); }
     // The URL can carry session parameters: the status names the origin only.

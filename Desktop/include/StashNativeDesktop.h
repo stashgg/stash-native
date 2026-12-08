@@ -36,12 +36,9 @@ extern "C" {
 #define STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS      "paymentSuccess"      /* payload: order string or empty */
 #define STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE      "paymentFailure"      /* payload: empty */
 #define STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED     "dialogDismissed"     /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_OPT_IN_RESPONSE      "optInResponse"       /* payload: opt-in type */
 #define STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED          "pageLoaded"          /* payload: load time in ms */
 #define STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR        "networkError"        /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT     "externalPayment"     /* payload: themed URL */
-#define STASH_NATIVE_DESKTOP_EVENT_PURCHASE_PROCESSING  "purchaseProcessing"  /* payload: empty */
-#define STASH_NATIVE_DESKTOP_EVENT_PROCESSING_COMPLETED "processingCompleted" /* payload: empty */
+#define STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT     "externalPayment"     /* payload: themed URL; the card closes unless the page asked to keep it open */
 // Diagnostics. Wrappers log these; they carry no host-facing semantics.
 #define STASH_NATIVE_DESKTOP_EVENT_NAVIGATION           "navigation"          /* payload: origin (scheme://host), never the URL */
 #define STASH_NATIVE_DESKTOP_EVENT_NAVIGATION_BLOCKED   "navigationBlocked"   /* payload: {"url": origin, "reason"} */

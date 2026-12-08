@@ -81,15 +81,33 @@ std::vector<std::string> collapsedTypes() {
     return out;
 }
 
+// The validation page's own verdict on stash_sdk, carried in the paymentSuccess payload.
+std::string bridgeResult() {
+    for (const EventEntry &e : EventLog::shared().entries()) {
+        if (e.type == "paymentSuccess") {
+            size_t at = e.payload.find("\"bridge\":\"");
+            if (at == std::string::npos) {
+                return "no bridge result";
+            }
+            at += 10;
+            return e.payload.substr(at, e.payload.find('"', at) - at);
+        }
+    }
+    return "no bridge result";
+}
+
 void evaluate() {
     std::vector<std::string> types = collapsedTypes();
     bool presented = stash::StashNativeCard::getInstance().isCurrentlyPresented();
     if (g_proof.mode == "local") {
-        std::vector<std::string> expected = {"navigation", "pageLoaded", "purchaseProcessing", "paymentSuccess"};
+        // lock() reports nothing to the host; the page's own bridge checks ride on the result.
+        std::vector<std::string> expected = {"navigation", "pageLoaded", "paymentSuccess"};
         if (types.size() >= expected.size()) {
+            std::string bridge = bridgeResult();
             bool passed = std::vector<std::string>(types.begin(), types.begin() + static_cast<long>(expected.size())) == expected &&
-                          !presented;
-            finish(passed, passed ? "bridge round trip completed, checkout closed" : "unexpected sequence");
+                          !presented && bridge.compare(0, 2, "ok") == 0;
+            finish(passed, passed ? "bridge round trip completed (" + bridge + "), checkout closed"
+                                  : "unexpected sequence or bridge check: " + bridge);
         } else {
             for (const std::string &t : types) {
                 if (t == "networkError") {
