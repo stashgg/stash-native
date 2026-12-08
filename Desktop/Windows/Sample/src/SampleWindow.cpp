@@ -420,6 +420,11 @@ HWND createSampleWindow(HINSTANCE instance) {
     std::wstring title = L"Stash Native Desktop Sample " + widen(stash::StashNative::getVersion());
     RECT frame = {0, 0, px(676), px(690)};
     AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    // Fit a small screen: the card is laid out in this window, and part of it off screen helps nobody.
+    RECT work = {};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) && frame.bottom - frame.top > work.bottom - work.top) {
+        frame.bottom = frame.top + (work.bottom - work.top);
+    }
     g_window.hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                                     CW_USEDEFAULT, frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
     NONCLIENTMETRICSW metrics = {};
