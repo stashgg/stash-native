@@ -346,6 +346,15 @@ static void StashRunLoop(NSTimeInterval seconds) {
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
+// Runs the main loop until the condition holds or the deadline passes; CI machines are slow.
+static BOOL StashWaitFor(NSTimeInterval seconds, BOOL (^condition)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!condition() && [deadline timeIntervalSinceNow] > 0) {
+        StashRunLoop(0.05);
+    }
+    return condition();
+}
+
 // expand() and collapse() resize the card between the resting and the expanded height, keeping
 // the same webview. A 900 x 700 host leaves 668 of height after the 16 margins: 400 x 560 resting,
 // 668 expanded.
@@ -353,18 +362,17 @@ static void StashRunLoop(NSTimeInterval seconds) {
     NSWindow *window = StashTestHostWindow();
     StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
-    [card openCardWithURL:StashTestPage(@"<script>window.stash_sdk.expand();"
-                                        @"setTimeout(function(){window.stash_sdk.collapse();},1000);</script>")
-                   config:nil];
+    [card openCardWithURL:StashTestPage(@"<script>window.stash_sdk.expand();</script>") config:nil];
     WKWebView *webView = [StashDesktopCore sharedInstance].liveWebView;
     XCTAssertEqual(webView.frame.size.width, 400);
     XCTAssertEqual(webView.frame.size.height, 560);
-    StashRunLoop(0.8);
+    XCTAssertTrue(StashWaitFor(5, ^BOOL { return webView.frame.size.height == 668; }));
     XCTAssertEqual([StashDesktopCore sharedInstance].liveWebView, webView);
     XCTAssertEqual(webView.frame.size.width, 400);
-    XCTAssertEqual(webView.frame.size.height, 668);
-    StashRunLoop(0.9);
-    XCTAssertEqual(webView.frame.size.height, 560);
+    // The page collapses the card again; the same webview goes back to the resting height.
+    [webView evaluateJavaScript:@"window.stash_sdk.collapse()" completionHandler:nil];
+    XCTAssertTrue(StashWaitFor(5, ^BOOL { return webView.frame.size.height == 560; }));
+    XCTAssertEqual([StashDesktopCore sharedInstance].liveWebView, webView);
     [card resetPresentationState];
     card.hostWindow = nil;
     [window close];
