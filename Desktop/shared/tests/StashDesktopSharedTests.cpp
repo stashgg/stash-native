@@ -774,6 +774,22 @@ static void testTelemetry() {
         "\"timing\":{\"firstCallAt\":1000,\"pageLoadStartedAt\":1000,\"pageLoadedAt\":null,\"pageLoadTimeMs\":null}}";
     CHECK_EQ(before, std::string(expected));
     CHECK(json::isObject(before));
+    const std::string originalLocale = std::setlocale(LC_NUMERIC, nullptr);
+    bool commaLocale = false;
+    for (const char *candidate : {"de_DE.UTF-8", "de_DE", "German_Germany.1252"}) {
+        if (std::setlocale(LC_NUMERIC, candidate)) {
+            commaLocale = true;
+            CHECK_EQ(s.telemetryJson(f), before);
+            CHECK_EQ(std::string(std::localeconv()->decimal_point), std::string(","));
+            break;
+        }
+    }
+#if defined(__APPLE__) || defined(_WIN32)
+    CHECK(commaLocale);
+#else
+    (void)commaLocale;
+#endif
+    std::setlocale(LC_NUMERIC, originalLocale.c_str());
     // After the page finished and the page expanded the card; firstCallAt stays the first call.
     h.now = 1500;
     s.handlePageFinished(420.4);
