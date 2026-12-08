@@ -29,7 +29,10 @@ enum LinkGenerator {
             completion(.failure(SampleError(message: "Ingress secret is empty")))
             return
         }
-        let signature = StashHmac.signature(appId: appId, ingressSecret: ingressSecret, body: bodyData)
+        guard let signature = StashHmac.signature(appId: appId, ingressSecretB64: ingressSecret, body: bodyData) else {
+            completion(.failure(SampleError(message: "Ingress secret is not valid base64")))
+            return
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

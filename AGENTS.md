@@ -11,7 +11,7 @@ Put temporary scripts, screenshots, logs, build outputs, source snapshots, and a
 - iOS: Objective-C `StashNative` facade owns the active `StashCardSession`, which hosts checkout, the browser handoff, and the scanner. The card controller separates lifecycle/layout from its Keyboard, Gestures, and Presentation categories. Configs, Geometry, Theme, ViewUtils, Internal, and WebViewDelegates contain other focused implementation units; internal interfaces live in `StashNativePrivate.h`. The QR scanner is the separate `StashNativeCodeLink` target (the only code linking AVFoundation), found at runtime through the `StashNativeScannerSupport.h` contract; the core must stay free of camera references. Distribution uses SPM and one XCFramework per module.
 - Android: Java `StashNative` facade, internal `StashNativePlugin`, and same-process `StashCardActivity` hosting checkout or the scanner. `StashPresentationController` owns responsive layout and state; package-private support classes handle WebView, bridge, and browser concerns. The QR scanner is the separate `stashnative-codelink` module (CameraX, ZXing, camera permission), resolved by reflection through the `StashScannerContent` / `StashScannerHost` contract; the core AAR declares no camera permission. Distribution uses one AAR per module.
 - Desktop: `Desktop/shared` contains the C++17 session, configuration, URL, theme, JSON, and JS bridge contract. The macOS host uses Objective-C++/AppKit/WKWebView with a Swift sample; Windows uses C++/Win32/WebView2 with a C++ sample. Both export `Desktop/include/StashNativeDesktop.h` through a bundle or DLL.
-- Desktop lives on main under `Desktop/` and is not released yet: its API still follows the 2.x card naming (`StashNativeCard`) while it is brought to the 3.x contract, and its checks run in `.github/workflows/desktop.yml`, outside the mobile release's validation. Its docs are in `docs/architecture/desktop-*.md`, out of the site's navigation until it ships. The older `desktop/*` branches are history.
+- Desktop lives on main under `Desktop/` and is not released yet. Its facades are named like the mobile SDKs (`StashNative` with `StashNativeDelegate` on macOS as on iOS, `StashNative` with `StashNativeListener` and `CardConfig` on Windows as on Android), its C ABI events use the mobile wrapper names, and its bridge is the mobile 3.1 `window.stash_sdk`. Its checks run in `.github/workflows/desktop.yml`, outside the mobile release's validation. Its docs are in `docs/architecture/desktop-*.md`, out of the site's navigation until it ships. The older `desktop/*` branches are history.
 - `window.stash_sdk` is the shared page contract; `docs/stash-sdk-js.md` describes it. Read documentation from the same revision as the implementation being examined.
 
 ## Compatibility requirements
@@ -39,7 +39,7 @@ Desktop callback ordering, once-guards, processing locks, navigation decisions, 
 - Card height comes only from configuration: the resting `preferredContentHeight` and the expanded maximum. Page content never sizes the card.
 - Preserve the live WebView, document, form state, and semantic resting/expanded selection across resizing. Keyboard accommodation is temporary. On iPhone, portrait checkout uses an SDK-owned UIKit window and scoped orientation overrides, preserving game controller restrictions. Reuse the same native card and WebView, restore orientation before key-window handoff, and ignore the portrait flag on iPad.
 - Respect iOS safe areas through the view helpers and Android system insets through `StashWindowCompat` and its fallback chain.
-- Desktop accepts mobile configuration fields for wrapper compatibility, but uses its own surface sizing policy. Do not impose mobile ratio-driven layout, portrait behavior, or popup APIs on desktop.
+- Desktop cards use the mobile card config (`preferredContentWidth`, `preferredContentHeight`, `maximumContentHeight`, `edgeMargin`), normalized at the opening boundary, with `resolveCardGeometry` in `Desktop/shared` for both hosts: available space in the host window (minus the edge margin) wins, `expand()` and `collapse()` move between the resting and expanded heights on the live webview. The card has no native header; the page draws its own close control. Desktop adds only `presentation` (attached or a standalone window) and the debug-only `allowFileUrls`. Do not impose portrait behavior or popup APIs on desktop.
 - Android card resize currently uses per-frame layout updates. The previous audit guidance records this as an accepted cost after an unsuccessful pin-and-clip approach. Preserve that context; new regressions still need evidence and measurement.
 
 ### Android integration
@@ -79,7 +79,7 @@ When releasing, keep version declarations and artifacts aligned within that rele
 
 - iOS `+getVersion` in `StashNative.m` and relevant bundle metadata.
 - Android `SDK_VERSION` in `StashNative.java`.
-- Desktop `STASH_NATIVE_DESKTOP_VERSION` in `Desktop/include/StashNativeDesktopVersion.h`.
+- Desktop `STASH_NATIVE_DESKTOP_VERSION` and its numeric parts in `Desktop/include/StashNativeDesktopVersion.h`, and the macOS sample's `Desktop/macOS/Sample/Info.plist`.
 - Changelog and release-workflow version gates.
 
 Different development branches may intentionally carry different release versions; a mixed-revision audit must say so.

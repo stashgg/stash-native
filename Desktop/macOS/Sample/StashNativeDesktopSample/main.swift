@@ -3,7 +3,9 @@
 //  StashNativeDesktopSample
 //
 //  AppKit sample for the macOS desktop host. Run with `swift run StashNativeDesktopSample`
-//  from Desktop/, or `-stash-auto <local|remote|secure> [-stash-url <url>]` for a proof run.
+//  from Desktop/, or `-stash-auto <local|sizes|remote|secure> [-stash-url <url>]` for a proof run.
+//  The executable carries Info.plist (com.stash.native, the SDK version) in its
+//  __TEXT,__info_plist section, so it has a bundle identifier without an app bundle.
 //
 
 import AppKit
@@ -25,8 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = mainWindow
         mainWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        StashNativeCard.sharedInstance().hostWindow = mainWindow
-        StashNativeCard.sharedInstance().prewarm()
+        StashNative.sharedInstance().hostWindow = mainWindow
+        StashNative.sharedInstance().prewarm()
 
         if let mode = argumentValue("-stash-auto") {
             let runner = ProofRunner(mode: mode, remoteUrl: argumentValue("-stash-url"))
@@ -40,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        StashNativeCard.sharedInstance().shutdown()
+        StashNative.sharedInstance().shutdown()
     }
 }
 

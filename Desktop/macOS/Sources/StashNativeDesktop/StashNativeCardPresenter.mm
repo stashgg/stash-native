@@ -2,23 +2,25 @@
 //  StashNativeCardPresenter.mm
 //  StashNativeDesktop
 //
-//  AppKit surface: dimmed backdrop over the host window's content, rounded card with a native
-//  trust header (lock, host, close button) drawn by the app process so the page cannot forge it,
-//  spinner until the page loads, click-outside / Esc / close to dismiss. Or a standalone window
-//  for editor play mode.
+//  AppKit surface: a dimmed backdrop over the host window's content with the card on it. The card
+//  is the web content with rounded corners, at the resting or expanded height from the shared
+//  geometry, with a spinner until the page loads. Esc and a click on the backdrop ask the session
+//  to dismiss. Or a standalone window, for an app without a suitable host window.
 //
 
 #import "StashNativeCardPrivate.h"
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <cmath>
+
 #include "StashDesktopTheme.h"
 
 static const CGFloat kCardCornerRadius = 14.0;
-static const CGFloat kHeaderHeight = 36.0;
 static const CGFloat kSpinnerSize = 32.0;
 static const NSTimeInterval kEntranceDuration = 0.22;
 static const NSTimeInterval kExitDuration = 0.16;
+static const NSTimeInterval kResizeDuration = 0.25;
 static const unsigned short kEscapeKeyCode = 53;
 
 static NSColor *StashColorFromArgb(uint32_t argb) {
@@ -26,6 +28,20 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
                                green:((argb >> 8) & 0xFF) / 255.0
                                 blue:(argb & 0xFF) / 255.0
                                alpha:((argb >> 24) & 0xFF) / 255.0];
+}
+
+// The responder to give focus back to. While a text field is being edited, the window's shared
+// field editor is first responder; it leaves the window when focus moves, so the field is kept.
+static NSResponder *StashFocusOwner(NSResponder *responder) {
+    if ([responder isKindOfClass:[NSTextView class]] && ((NSTextView *)responder).isFieldEditor &&
+        [(id)((NSTextView *)responder).delegate isKindOfClass:[NSView class]]) {
+        return (NSResponder *)((NSTextView *)responder).delegate;
+    }
+    return responder;
+}
+
+static BOOL StashReduceMotion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 @interface StashBackdropView : NSView
@@ -41,7 +57,7 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
 
 @end
 
-// Swallows clicks so they never fall through to the backdrop.
+// Swallows clicks on the card's own background so they never fall through to the backdrop.
 @interface StashCardView : NSView
 @end
 
@@ -59,10 +75,6 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     NSWindow *_standaloneWindow;
     StashBackdropView *_backdrop;
     StashCardView *_card;
-    NSView *_header;
-    NSImageView *_lockView;
-    NSTextField *_hostLabel;
-    NSButton *_closeButton;
     NSProgressIndicator *_spinner;
     WKWebView *_webView;
     id _escapeMonitor;
@@ -70,6 +82,10 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     id _hostCloseObserver;
     stash::desktop::SurfaceConfig _config;
     BOOL _dark;
+    BOOL _expanded;
+    // Where keyboard focus was before the card took it, given back when the card closes.
+    __weak NSResponder *_previousResponder;
+    __weak NSWindow *_previousKeyWindow;
 }
 
 - (instancetype)initWithCore:(StashDesktopCore *)core {
@@ -90,29 +106,61 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
 
 #pragma mark - Layout
 
+- (NSSize)cardSizeForAvailableSize:(NSSize)available {
+    stash::desktop::CardGeometry g = stash::desktop::resolveCardGeometry(_config, available.width, available.height);
+    return NSMakeSize(std::floor(g.width), std::floor(_expanded ? g.expandedHeight : g.restingHeight));
+}
+
 - (NSRect)cardFrameForBounds:(NSRect)bounds {
-    stash::desktop::SurfaceSize size = stash::desktop::resolveSurfaceSize(_config, bounds.size.width, bounds.size.height);
-    return NSMakeRect(std::floor((bounds.size.width - size.width) / 2.0),
-                      std::floor((bounds.size.height - size.height) / 2.0),
-                      std::floor(size.width), std::floor(size.height));
+    NSSize size = [self cardSizeForAvailableSize:bounds.size];
+    return NSMakeRect(std::floor((bounds.size.width - size.width) / 2.0), std::floor((bounds.size.height - size.height) / 2.0),
+                      size.width, size.height);
 }
 
 - (void)layoutCard {
     if (!_backdrop || !_card) {
         return;
     }
-    NSRect frame = [self cardFrameForBounds:_backdrop.bounds];
-    _card.frame = frame;
-    CGFloat w = frame.size.width;
-    CGFloat h = frame.size.height;
-    _header.frame = NSMakeRect(0, h - kHeaderHeight, w, kHeaderHeight);
-    _webView.frame = NSMakeRect(0, 0, w, h - kHeaderHeight);
-    _spinner.frame = NSMakeRect(std::floor((w - kSpinnerSize) / 2.0),
-                                std::floor((h - kHeaderHeight - kSpinnerSize) / 2.0), kSpinnerSize, kSpinnerSize);
-    CGFloat lockW = _lockView.hidden ? 0 : 18;
-    _lockView.frame = NSMakeRect(14, std::floor((kHeaderHeight - 14) / 2.0), 14, 14);
-    _hostLabel.frame = NSMakeRect(14 + lockW, std::floor((kHeaderHeight - 17) / 2.0), w - 14 - lockW - 48, 17);
-    _closeButton.frame = NSMakeRect(w - 34, std::floor((kHeaderHeight - 24) / 2.0), 24, 24);
+    _card.frame = [self cardFrameForBounds:_backdrop.bounds];
+}
+
+// The standalone window's content size: the card within the screen's visible frame.
+- (NSRect)standaloneFrameCenteredOn:(NSPoint)center screen:(NSScreen *)screen {
+    NSRect visible = (screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect available = [NSWindow contentRectForFrameRect:visible styleMask:_standaloneWindow.styleMask];
+    NSSize size = [self cardSizeForAvailableSize:available.size];
+    NSRect content = NSMakeRect(0, 0, size.width, size.height);
+    NSRect frame = [NSWindow frameRectForContentRect:content styleMask:_standaloneWindow.styleMask];
+    frame.origin = NSMakePoint(std::floor(center.x - frame.size.width / 2.0), std::floor(center.y - frame.size.height / 2.0));
+    // Keep it on screen when it grows.
+    frame.origin.x = std::max(NSMinX(visible), std::min(frame.origin.x, NSMaxX(visible) - frame.size.width));
+    frame.origin.y = std::max(NSMinY(visible), std::min(frame.origin.y, NSMaxY(visible) - frame.size.height));
+    return frame;
+}
+
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
+    if (_expanded == expanded) {
+        return;
+    }
+    _expanded = expanded;
+    BOOL animate = animated && !StashReduceMotion();
+    if (_card && _backdrop) {
+        NSRect target = [self cardFrameForBounds:_backdrop.bounds];
+        if (!animate) {
+            _card.frame = target;
+            return;
+        }
+        StashCardView *card = _card;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = kResizeDuration;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            card.animator.frame = target;
+        }];
+    } else if (_standaloneWindow) {
+        NSRect current = _standaloneWindow.frame;
+        NSRect target = [self standaloneFrameCenteredOn:NSMakePoint(NSMidX(current), NSMidY(current)) screen:_standaloneWindow.screen];
+        [_standaloneWindow setFrame:target display:YES animate:animate];
+    }
 }
 
 #pragma mark - Chrome
@@ -135,52 +183,20 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     }];
 }
 
-- (void)closeButtonPressed:(id)sender {
-    (void)sender;
-    [_core requestUserDismiss];
-}
-
-- (NSImage *)symbolNamed:(NSString *)name {
-    NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-    [image setTemplate:YES];
-    return image;
-}
-
-- (void)buildHeaderWithWidth:(CGFloat)width cardArgb:(uint32_t)cardArgb {
-    _header = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, kHeaderHeight)];
-    _header.wantsLayer = YES;
-    _header.layer.backgroundColor = (_dark ? [NSColor colorWithWhite:1.0 alpha:0.07] : [NSColor colorWithWhite:0.0 alpha:0.05]).CGColor;
-    (void)cardArgb;
-
-    _lockView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-    _lockView.image = [self symbolNamed:@"lock.fill"];
-    _lockView.contentTintColor = [NSColor colorWithSRGBRed:0.29 green:0.87 blue:0.50 alpha:1.0];
-    _lockView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    [_header addSubview:_lockView];
-
-    _hostLabel = [NSTextField labelWithString:@""];
-    _hostLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
-    _hostLabel.textColor = _dark ? [NSColor colorWithWhite:1.0 alpha:0.72] : [NSColor colorWithWhite:0.0 alpha:0.62];
-    _hostLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    [_header addSubview:_hostLabel];
-
-    if (_config.allowDismiss) {
-        _closeButton = [NSButton buttonWithImage:[self symbolNamed:@"xmark"] target:self action:@selector(closeButtonPressed:)];
-        _closeButton.bordered = NO;
-        _closeButton.contentTintColor = _hostLabel.textColor;
-        _closeButton.toolTip = @"Close";
-        [_header addSubview:_closeButton];
-    }
-}
-
 - (void)buildSpinner {
     _spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, kSpinnerSize, kSpinnerSize)];
     _spinner.style = NSProgressIndicatorStyleSpinning;
     _spinner.displayedWhenStopped = NO;
     _spinner.controlSize = NSControlSizeRegular;
+    _spinner.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
     if (_dark) {
         _spinner.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     }
+}
+
+- (void)centerSpinnerIn:(NSView *)view {
+    _spinner.frame = NSMakeRect(std::floor((view.bounds.size.width - kSpinnerSize) / 2.0),
+                                std::floor((view.bounds.size.height - kSpinnerSize) / 2.0), kSpinnerSize, kSpinnerSize);
 }
 
 #pragma mark - Presentation
@@ -195,9 +211,11 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
         return NO;
     }
     _config = config;
-    _dark = stash::desktop::theme::isDarkColor(cardArgb);
+    _dark = cardArgb == stash::desktop::theme::kDarkBackgroundArgb;
+    _expanded = NO;
     _hostWindow = hostWindow;
     _webView = webView;
+    _previousResponder = StashFocusOwner(hostWindow.firstResponder);
 
     _backdrop = [[StashBackdropView alloc] initWithFrame:content.bounds];
     _backdrop.core = _core;
@@ -212,24 +230,24 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     _card.wantsLayer = YES;
     _card.layer.backgroundColor = StashColorFromArgb(cardArgb).CGColor;
     _card.layer.cornerRadius = kCardCornerRadius;
+    _card.layer.cornerCurve = kCACornerCurveContinuous;
     _card.layer.masksToBounds = YES;
     _card.layer.borderWidth = 1.0;
     _card.layer.borderColor = [NSColor colorWithWhite:_dark ? 1.0 : 0.0 alpha:0.14].CGColor;
 
-    webView.frame = NSMakeRect(0, 0, cardFrame.size.width, cardFrame.size.height - kHeaderHeight);
+    // The webview is the whole card and follows it through every resize, so the page, its form
+    // state and the selected height survive expand, collapse and host resizes.
+    webView.frame = NSMakeRect(0, 0, cardFrame.size.width, cardFrame.size.height);
     webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_card addSubview:webView];
 
-    [self buildHeaderWithWidth:cardFrame.size.width cardArgb:cardArgb];
-    [_card addSubview:_header];
-
     [self buildSpinner];
+    [self centerSpinnerIn:_card];
     [_card addSubview:_spinner];
     [_spinner startAnimation:nil];
 
     [_backdrop addSubview:_card];
     [content addSubview:_backdrop];
-    [self layoutCard];
 
     __weak StashNativeCardPresenter *weakSelf = self;
     _resizeObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSViewFrameDidChangeNotification
@@ -253,18 +271,21 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     }];
 
     // Entrance: fade the backdrop, slide the card up into place.
-    NSRect target = _card.frame;
-    NSRect start = target;
-    start.origin.y -= 18.0;
-    _card.frame = start;
     StashBackdropView *backdrop = _backdrop;
     StashCardView *card = _card;
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-        ctx.duration = kEntranceDuration;
-        ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        backdrop.animator.alphaValue = 1.0;
-        card.animator.frame = target;
-    }];
+    if (StashReduceMotion()) {
+        backdrop.alphaValue = 1.0;
+    } else {
+        NSRect start = cardFrame;
+        start.origin.y -= 18.0;
+        card.frame = start;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = kEntranceDuration;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            backdrop.animator.alphaValue = 1.0;
+            card.animator.frame = cardFrame;
+        }];
+    }
 
     [self installEscapeMonitor];
     [hostWindow makeFirstResponder:webView];
@@ -276,15 +297,16 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
         cardColorArgb:(uint32_t)cardArgb {
     [self teardown];
     _config = config;
-    _dark = stash::desktop::theme::isDarkColor(cardArgb);
+    _dark = cardArgb == stash::desktop::theme::kDarkBackgroundArgb;
+    _expanded = NO;
     _webView = webView;
+    _previousKeyWindow = NSApp.keyWindow;
 
-    stash::desktop::SurfaceSize size = stash::desktop::resolveSurfaceSize(config, 0, 0);
-    NSWindowStyleMask styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskResizable;
+    NSWindowStyleMask styleMask = NSWindowStyleMaskTitled;
     if (config.allowDismiss) {
         styleMask |= NSWindowStyleMaskClosable;
     }
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, config.preferredContentWidth, config.preferredContentHeight)
                                                    styleMask:styleMask
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
@@ -293,6 +315,9 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     window.delegate = self;
     window.backgroundColor = StashColorFromArgb(cardArgb);
     _standaloneWindow = window;
+    NSScreen *screen = NSScreen.mainScreen;
+    NSRect visible = screen.visibleFrame;
+    [window setFrame:[self standaloneFrameCenteredOn:NSMakePoint(NSMidX(visible), NSMidY(visible)) screen:screen] display:NO];
 
     NSView *content = window.contentView;
     webView.frame = content.bounds;
@@ -300,40 +325,21 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     [content addSubview:webView];
 
     [self buildSpinner];
-    _spinner.frame = NSMakeRect(std::floor((content.bounds.size.width - kSpinnerSize) / 2.0),
-                                std::floor((content.bounds.size.height - kSpinnerSize) / 2.0), kSpinnerSize, kSpinnerSize);
-    _spinner.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+    [self centerSpinnerIn:content];
     [content addSubview:_spinner];
     [_spinner startAnimation:nil];
 
-    [window center];
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:webView];
     [self installEscapeMonitor];
 }
 
-- (void)updateTrustHeaderForURL:(NSURL *)url {
-    NSString *scheme = url.scheme.lowercaseString;
-    NSString *text;
-    BOOL secure = NO;
-    if (!url) {
-        text = @"";
-    } else if ([scheme isEqualToString:@"file"]) {
-        text = @"Local checkout (file)";
-    } else if ([scheme isEqualToString:@"https"]) {
-        text = url.host ?: @"";
-        secure = YES;
-    } else {
-        text = url.host ?: url.absoluteString;
+- (void)pageURLChanged:(NSURL *)url {
+    if (!_standaloneWindow) {
+        return;
     }
-    if (_hostLabel) {
-        _hostLabel.stringValue = text;
-        _lockView.hidden = !secure;
-        [self layoutCard];
-    }
-    if (_standaloneWindow) {
-        _standaloneWindow.title = text.length > 0 ? text : @"Stash Checkout";
-    }
+    NSString *host = [url.scheme.lowercaseString isEqualToString:@"https"] ? url.host : nil;
+    _standaloneWindow.title = host.length > 0 ? host : @"Stash Checkout";
 }
 
 - (void)setLoading:(BOOL)loading {
@@ -341,6 +347,27 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
         [_spinner startAnimation:nil];
     } else {
         [_spinner stopAnimation:nil];
+    }
+}
+
+// Gives keyboard focus back to the game once the card is gone: to the responder that had it, when
+// it is still in the host window, otherwise to the host's content view. Without this the window
+// itself keeps focus and the game stops receiving key events.
+- (void)restoreFocus {
+    NSWindow *host = _hostWindow;
+    NSResponder *previous = _previousResponder;
+    _previousResponder = nil;
+    if (host) {
+        BOOL stillThere = previous == host ||
+                          ([previous isKindOfClass:[NSView class]] && ((NSView *)previous).window == host);
+        if (!stillThere || ![host makeFirstResponder:previous]) {
+            [host makeFirstResponder:host.contentView];
+        }
+    }
+    NSWindow *previousKey = _previousKeyWindow;
+    _previousKeyWindow = nil;
+    if (previousKey.isVisible) {
+        [previousKey makeKeyWindow];
     }
 }
 
@@ -360,22 +387,20 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
     [_spinner stopAnimation:nil];
     [_webView removeFromSuperview];
     _webView = nil;
-    _header = nil;
-    _lockView = nil;
-    _hostLabel = nil;
-    _closeButton = nil;
     _spinner = nil;
 
     if (_backdrop) {
         StashBackdropView *backdrop = _backdrop;
         _backdrop = nil;
         _card = nil;
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-            ctx.duration = kExitDuration;
-            backdrop.animator.alphaValue = 0.0;
-        } completionHandler:^{
-            [backdrop removeFromSuperview];
-        }];
+        if (!StashReduceMotion()) {
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+                ctx.duration = kExitDuration;
+                backdrop.animator.alphaValue = 0.0;
+            } completionHandler:^{
+                [backdrop removeFromSuperview];
+            }];
+        }
         // isLive must be false immediately, not after the fade.
         [backdrop removeFromSuperview];
     }
@@ -385,7 +410,9 @@ static NSColor *StashColorFromArgb(uint32_t argb) {
         window.delegate = nil;
         [window close];
     }
+    [self restoreFocus];
     _hostWindow = nil;
+    _expanded = NO;
 }
 
 #pragma mark - NSWindowDelegate (standalone)
