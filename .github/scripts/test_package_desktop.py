@@ -60,6 +60,16 @@ class PackageDesktopTests(unittest.TestCase):
             package(self.source, self.build, self.output, "windows", "x64", "3.2.0")
         self.assertFalse(self.output.exists())
 
+    def test_partial_or_empty_windows_build_does_not_create_an_archive(self):
+        self.write(self.build / "Release/StashNativeDesktop.dll", b"DLL")
+        with self.assertRaisesRegex(ValueError, "StashNativeDesktop.lib"):
+            package(self.source, self.build, self.output, "windows", "x64", "3.2.0")
+        self.write(self.build / "Release/StashNativeDesktop.lib", b"import library")
+        self.write(self.build / "Release/StashNativeDesktop.dll", b"")
+        with self.assertRaisesRegex(ValueError, "StashNativeDesktop.dll"):
+            package(self.source, self.build, self.output, "windows", "x64", "3.2.0")
+        self.assertFalse(self.output.exists())
+
     def test_wrong_platform_architecture_is_rejected(self):
         for platform, arch in (("macos", "arm64"), ("windows", "universal")):
             with self.subTest(platform=platform), self.assertRaises(ValueError):
