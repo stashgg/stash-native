@@ -113,37 +113,38 @@ final class ProofRunner {
     private func evaluate() {
         let types = collapsedTypes()
         let presented = StashNative.sharedInstance().isCurrentlyPresented
+        if types.contains("networkError") && mode != "secure" {
+            finish(false, "network error")
+            return
+        }
         switch mode {
         case "local":
-            // lock() reports nothing to the host; the page's own bridge checks ride on the result.
-            let expected = ["navigation", "pageLoaded", "paymentSuccess"]
-            if types.count >= expected.count {
-                let bridge = pageResult("bridge")
-                let passed = Array(types.prefix(expected.count)) == expected && !presented && bridge.hasPrefix("ok")
-                finish(passed, passed ? "bridge round trip completed (\(bridge)), checkout closed"
-                                      : "unexpected sequence or bridge check: \(bridge)")
-            } else if types.contains("networkError") {
-                finish(false, "network error")
-            }
+            evaluateLocal(types: types, presented: presented)
         case "sizes":
             if types.contains("paymentSuccess") {
                 let sizes = pageResult("sizes")
                 finish(sizes.hasPrefix("ok"), "resting, expanded, collapsed: \(sizes)")
-            } else if types.contains("networkError") {
-                finish(false, "network error")
             }
         case "remote":
             if types.contains("pageLoaded") {
                 StashNative.sharedInstance().dismiss()
                 finish(types.first == "navigation" && presented, "checkout loaded")
-            } else if types.contains("networkError") {
-                finish(false, "network error")
             }
         case "secure":
             evaluateSecure(types: types, presented: presented)
         default:
             break
         }
+    }
+
+    /// lock() reports nothing to the host; the page's own bridge checks ride on the result.
+    private func evaluateLocal(types: [String], presented: Bool) {
+        let expected = ["navigation", "pageLoaded", "paymentSuccess"]
+        guard types.count >= expected.count else { return }
+        let bridge = pageResult("bridge")
+        let passed = Array(types.prefix(expected.count)) == expected && !presented && bridge.hasPrefix("ok")
+        finish(passed, passed ? "bridge round trip completed (\(bridge)), checkout closed"
+                              : "unexpected sequence or bridge check: \(bridge)")
     }
 
     private func evaluateSecure(types: [String], presented: Bool) {

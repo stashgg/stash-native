@@ -23,7 +23,7 @@ Each cell is one flow through one engine on one OS, against a real staging check
 | Saved-card preselect (repeat purchase, same user id) | | | | |
 | `allowDismiss = false`, `window.close` from the page | | | | |
 | `autoClose = false`: failure then success on one page | | | | |
-| Exclusive fullscreen: card opens, trust header intact, game restored after | | n/a | | n/a |
+| Exclusive fullscreen: card opens at the right size, game restored after | | n/a | | n/a |
 | Play mode (editor): window presentation | | | | |
 | Domain reload with the card open (Unity) | | | n/a | n/a |
 
@@ -31,7 +31,7 @@ Expected event sequence for a completed purchase: `navigation -> pageLoaded -> p
 
 ## Generating Staging Links
 
-Use the sample apps (Generate Checkout URL) or curl. The samples sign with `x-stash-hmac-signature` (`v1;<appId>;<unixMillis>;<base64 HMAC-SHA256 of "<unixMillis>." + body>`, key = the ingress secret's raw bytes exactly as issued by Studio, never base64-decoded: the server verifies with the raw string, and Studio keys use the URL-safe alphabet). `appId` is the shop id. Sign the exact bytes you send: the gateway forwards the received body to the verifier as-is, so formatting and key order do not matter (a curl user signs the same string they POST). Keys created after 2026-08-15 must use HMAC, the `X-Stash-Api-Key` header is deprecated.
+Use the sample apps (Generate Checkout URL) or curl. The samples sign with `x-stash-hmac-signature` (`v1;<appId>;<unixMillis>;<base64 HMAC-SHA256 of "<unixMillis>." + body>`, key = the base64-decoded ingress secret, as the mobile samples store and use it; the samples ship the Howling Woods test instance). `appId` is the shop id. Sign the exact bytes you send: the gateway forwards the received body to the verifier as-is, so formatting and key order do not matter (a curl user signs the same string they POST). Keys created after 2026-08-15 must use HMAC, the `X-Stash-Api-Key` header is deprecated.
 
 - Staging API: `https://test-api.stashstaging.com`, links on `checkout.stashstaging.com/pay/{uuid}`. `test-api.stash.gg` is the test environment of the production infrastructure, not staging.
 - Omit `platform` in the body: the enum only knows `IOS` / `ANDROID`; desktop is correctly `UNDEFINED` (Adyen Web channel, all wallets enabled).
@@ -42,7 +42,7 @@ Use the sample apps (Generate Checkout URL) or curl. The samples sign with `x-st
 
 - Apple Pay is not available in the macOS card (WKWebView limitation, WebKit bug 282078); the hosted page hides the button. Card, Google Pay and PayPal are available. Apple Pay is available on Windows (WebView2 renders the button; completing it needs an iPhone for the QR handoff).
 - 3DS2: staging cannot force a challenge (every test PAN is frictionless and the backend requests no challenge; the checkout team's e2e has it as a known gap). The row stays blocked until the backend can force one; the in-page iframe mechanics are covered by the validation-matrix test page (`Desktop/shared/test-pages/stash_validation_matrix.html`, Validation Matrix button in both samples).
-- Windows runtime validation of the hosts themselves (attached card over a game window, trust header, Esc, prewarm) is part of this matrix: the Windows host was compiled and unit-tested in CI only.
+- Windows runtime validation of the hosts themselves (attached card over a game window, resting and expanded sizes, Esc, focus back to the game, prewarm) is part of this matrix. The proof runs cover a sample window on the Windows test VM and CI only.
 
 ## Anti-Cheat Run (LAU-304)
 
