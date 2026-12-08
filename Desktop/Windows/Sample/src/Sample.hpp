@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "StashNativeCard.hpp"
+#include "StashNative.hpp"
 
 namespace sample {
 
@@ -22,9 +22,18 @@ std::wstring widen(const std::string &utf8);
 std::string narrow(const std::wstring &utf16);
 
 // -- Settings (HKCU\Software\Stash\StashNativeDesktopSample) ----------------------------------
-// The ingress secret and the last checkout URL are session-only: a server secret must never
-// ship in a real client and a generated link carries a signed token, so the sample never writes
+// The sample starts on the Howling Woods test instance, the same default as the mobile samples; a
+// test instance's App ID and ingress secret may live in sample source. An edited secret and the
+// last checkout URL stay session-only: another instance's secret is a server secret that must never
+// ship in a real client, and a generated link carries a signed token, so the sample never writes
 // them to the registry and removes values an earlier build stored there.
+
+// The identity of the sample, the closest Windows has to the mobile samples' com.stash.* ids:
+// the process's AppUserModelID (also in the version resource, Sample.rc).
+extern const wchar_t *const kSampleAppUserModelId;
+extern const char *const kDefaultAppId;
+// Base64, as the mobile samples store it; decoded into the HMAC key.
+extern const char *const kDefaultIngressSecret;
 
 enum class Environment { Test, Production, Staging };
 
@@ -45,9 +54,10 @@ extern const char *const kDefaultCheckoutPayload;
 // -- HMAC (StashHmac.cpp) ----------------------------------------------------------------------
 
 // x-stash-hmac-signature: v1;<appId>;<unixMillis>;<base64 HMAC-SHA256 of "<unixMillis>." + body>
-// with the ingress secret's raw bytes as the key (never base64-decoded). In a real integration
-// this belongs on the backend; the sample signs in-process so the flow can be exercised locally.
-bool hmacSignature(const std::string &appId, const std::string &ingressSecret, const std::string &body, std::string &out);
+// with the base64-decoded ingress secret as the key, as in the mobile samples. In a real
+// integration this belongs on the backend; the sample signs in-process so the flow can be
+// exercised locally. False when the secret is not valid base64.
+bool hmacSignature(const std::string &appId, const std::string &ingressSecretB64, const std::string &body, std::string &out);
 
 // -- Link generation (LinkGenerator.cpp) ------------------------------------------------------
 
@@ -84,7 +94,7 @@ public:
 
 // file:// URL of an offline test page: next to the executable when packaged, else the source tree.
 std::string testPageUrl(const char *name);
-void startProof(const std::string &mode, const std::string &remoteUrl, HWND hostWindow);
+void startProof(const std::string &mode, const std::string &remoteUrl, bool hold, HWND hostWindow);
 
 // -- Window (SampleWindow.cpp) ----------------------------------------------------------------
 

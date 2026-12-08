@@ -9,7 +9,7 @@
 #include "StashDesktopConfig.h"
 #include "StashDesktopJson.h"
 #include "StashDesktopWebMessage.hpp"
-#include "StashNativeCard.hpp"
+#include "StashNative.hpp"
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -94,74 +94,66 @@ static void testUserDataFolder() {
     CHECK(hasShape(userDataFolderFor(L"", L""), L".\\Stash\\game"));
 }
 
-struct RecordingListener : stash::StashNativeCardListener {
+struct RecordingListener : stash::StashNative::StashNativeListener {
     std::string last;
-    double loadTime = 0;
+    long long loadTime = 0;
     void onPaymentSuccess(const std::string &order) override { last = "success:" + order; }
     void onPaymentFailure() override { last = "failure"; }
-    void onDialogDismissed() override { last = "dismissed"; }
-    void onPageLoaded(double ms) override { last = "loaded"; loadTime = ms; }
+    void onCardDismissed() override { last = "dismissed"; }
+    void onPageLoaded(long long ms) override { last = "loaded"; loadTime = ms; }
     void onNetworkError() override { last = "network"; }
     void onExternalPayment(const std::string &url) override { last = "external:" + url; }
 };
 
 static void testFacade() {
-    stash::StashNativeCardConfig card;
-    card.autoClose = false;
-    card.backgroundColor = "#1e1e1e";
-    std::string json = stash::detail::cardConfigJson(card);
-    CHECK(json.find("\"autoClose\":false") != std::string::npos);
-    CHECK(json.find("\"backgroundColor\":\"#1e1e1e\"") != std::string::npos);
+    using CardConfig = stash::StashNative::CardConfig;
+    // The mobile defaults, and the same defaults after a round trip through the JSON.
+    CardConfig defaults;
+    std::string json = stash::detail::cardConfigJson(defaults);
+    stash::desktop::SurfaceConfig parsed = stash::desktop::parseSurfaceConfig(json);
+    CHECK(stash::desktop::json::isObject(json));
+    CHECK(parsed.preferredContentWidth == 400 && parsed.preferredContentHeight == 560);
+    CHECK(parsed.maximumContentHeight == 720 && parsed.edgeMargin == 16);
+    CHECK(parsed.allowDismiss && parsed.autoClose);
+    CHECK(parsed.presentation == stash::desktop::Presentation::Attached);
 
-    // A non-finite dimension is omitted (the parser applies the default size) instead of producing
-    // a malformed object that would reset every other field.
-    stash::StashNativeCardConfig nan;
-    nan.autoClose = false;
-    nan.width = std::numeric_limits<float>::quiet_NaN();
-    nan.height = std::numeric_limits<float>::infinity();
-    std::string nanJson = stash::detail::cardConfigJson(nan);
-    CHECK(stash::desktop::json::isObject(nanJson));
-    CHECK(nanJson.find("\"width\"") == std::string::npos);
-    CHECK(nanJson.find("\"height\"") == std::string::npos);
-    CHECK(nanJson.find("\"allowDismiss\":") != std::string::npos);
-    stash::desktop::SurfaceConfig parsed = stash::desktop::parseSurfaceConfig(nanJson);
-    CHECK(!parsed.autoClose);
-    CHECK(parsed.width == 0 && parsed.height == 0);
-
-    stash::StashNativeCardConfig typed;
+    CardConfig typed;
+    typed.preferredContentWidth = 480;
+    typed.preferredContentHeight = 600.5f;
+    typed.maximumContentHeight = 0;
     typed.allowDismiss = false;
-    typed.presentation = stash::StashNativeCardPresentation::Window;
-    typed.width = 640;
-    typed.height = 700;
+    typed.autoClose = false;
+    typed.presentation = CardConfig::Presentation::Window;
     std::string typedJson = stash::detail::cardConfigJson(typed);
-    CHECK(typedJson.find("\"allowDismiss\":false") != std::string::npos);
+    CHECK(typedJson.find("\"preferredContentWidth\":480") != std::string::npos);
+    CHECK(typedJson.find("\"preferredContentHeight\":600.5") != std::string::npos);
+    CHECK(typedJson.find("\"maximumContentHeight\":0") != std::string::npos);
     CHECK(typedJson.find("\"presentation\":\"window\"") != std::string::npos);
-    CHECK(typedJson.find("\"width\":640") != std::string::npos);
-    CHECK(typedJson.find("\"height\":700") != std::string::npos);
     stash::desktop::SurfaceConfig typedParsed = stash::desktop::parseSurfaceConfig(typedJson);
-    CHECK(!typedParsed.allowDismiss);
+    CHECK(typedParsed.preferredContentWidth == 480 && typedParsed.maximumContentHeight == 0);
+    CHECK(!typedParsed.allowDismiss && !typedParsed.autoClose);
     CHECK(typedParsed.presentation == stash::desktop::Presentation::Window);
-    CHECK(typedParsed.width == 640 && typedParsed.height == 700);
-    CHECK(stash::detail::cardConfigJson(stash::StashNativeCardConfig()).find("\"presentation\":\"attached\"") != std::string::npos);
 
-    // Zero, NaN and infinite dimensions are omitted so the default size applies.
-    float badDims[] = {0.0f, -5.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()};
-    for (float bad : badDims) {
-        stash::StashNativeCardConfig c;
-        c.width = bad;
-        c.height = bad;
-        std::string badJson = stash::detail::cardConfigJson(c);
-        CHECK(stash::desktop::json::isObject(badJson));
-        CHECK(badJson.find("\"width\"") == std::string::npos);
-        CHECK(badJson.find("\"height\"") == std::string::npos);
-    }
+    // Non-finite sizes are left out of the JSON, and invalid finite ones are normalized by the SDK:
+    // either way the default applies, and the object stays well formed.
+    CardConfig bad;
+    bad.preferredContentWidth = std::numeric_limits<float>::quiet_NaN();
+    bad.preferredContentHeight = std::numeric_limits<float>::infinity();
+    bad.maximumContentHeight = -1;
+    bad.edgeMargin = -5;
+    std::string badJson = stash::detail::cardConfigJson(bad);
+    CHECK(stash::desktop::json::isObject(badJson));
+    CHECK(badJson.find("\"preferredContentWidth\"") == std::string::npos);
+    stash::desktop::SurfaceConfig badParsed = stash::desktop::parseSurfaceConfig(badJson);
+    CHECK(badParsed.preferredContentWidth == 400 && badParsed.preferredContentHeight == 560);
+    CHECK(badParsed.maximumContentHeight == 720 && badParsed.edgeMargin == 16);
 
     // Serialization ignores a decimal-comma process locale.
     if (std::setlocale(LC_NUMERIC, "de-DE") != nullptr) {
-        stash::StashNativeCardConfig fractional;
-        fractional.width = 640.5f;
+        CardConfig fractional;
+        fractional.preferredContentWidth = 640.5f;
         std::string localized = stash::detail::cardConfigJson(fractional);
-        CHECK(localized.find("\"width\":640.5") != std::string::npos);
+        CHECK(localized.find("\"preferredContentWidth\":640.5") != std::string::npos);
         CHECK(stash::desktop::json::isObject(localized));
         std::setlocale(LC_NUMERIC, "C");
     }
@@ -170,7 +162,9 @@ static void testFacade() {
     stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS, "o1");
     CHECK(listener.last == "success:o1");
     stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED, "123");
-    CHECK(listener.last == "loaded" && listener.loadTime == 123.0);
+    CHECK(listener.last == "loaded" && listener.loadTime == 123);
+    stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED, "");
+    CHECK(listener.last == "dismissed");
     stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT, "https://x/?theme=dark");
     CHECK(listener.last == "external:https://x/?theme=dark");
     stash::detail::dispatchEvent(&listener, STASH_NATIVE_DESKTOP_EVENT_NAVIGATION, "https://x/");
@@ -181,9 +175,9 @@ static void testFacade() {
 }
 
 static void testAbiThroughDll() {
-    std::string version = stash::StashNativeCard::getVersion();
+    std::string version = stash::StashNative::getVersion();
     CHECK(version == STASH_NATIVE_DESKTOP_VERSION);
-    stash::StashNativeCard &card = stash::StashNativeCard::getInstance();
+    stash::StashNative &card = stash::StashNative::getInstance();
     CHECK(!card.isCurrentlyPresented());
     CHECK(!card.isPurchaseProcessing());
     // Safe without a presentation and without a message loop.
@@ -191,8 +185,8 @@ static void testAbiThroughDll() {
     card.resetPresentationState();
     card.openCard("");
     CHECK(!card.isCurrentlyPresented());
-    stash::StashNativeCard::setInspectableWebViewsEnabled(true);
-    stash::StashNativeCard::setInspectableWebViewsEnabled(false);
+    stash::StashNative::setInspectableWebViewsEnabled(true);
+    stash::StashNative::setInspectableWebViewsEnabled(false);
 }
 
 int main() {

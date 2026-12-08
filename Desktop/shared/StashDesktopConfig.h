@@ -1,8 +1,13 @@
-// Config JSON contract of the desktop hosts and the desktop sizing rule. Pure C++, unit-tested.
+// Card config of the desktop hosts and the card geometry. Pure C++, unit-tested.
 //
-// Seven keys: autoClose, allowDismiss, backgroundColor, allowFileUrls, presentation, width and
-// height. Missing keys take the defaults below. Unknown keys are ignored (wrappers may still send
-// mobile fields). Anything that is not one complete JSON object yields all defaults.
+// The fields and defaults are the mobile 3.x card's (StashNativeCardConfig on iOS, CardConfig on
+// Android): preferredContentWidth and preferredContentHeight (the resting size),
+// maximumContentHeight (the expanded height, 0 for all available height), edgeMargin, allowDismiss
+// and autoClose. Desktop adds presentation (attached or window) and the debug-only allowFileUrls.
+// A config is normalized when a card opens, as on mobile: a dimension that is not a finite
+// positive number, a maximum or margin that is not finite and non-negative, takes its default.
+// The wrapper JSON uses the same names; unknown keys are ignored, and anything that is not one
+// complete JSON object yields all defaults.
 #ifndef STASH_DESKTOP_CONFIG_H
 #define STASH_DESKTOP_CONFIG_H
 
@@ -13,45 +18,52 @@ namespace desktop {
 
 enum class Presentation { Attached, Window };
 
-struct SurfaceConfig {
-    bool autoClose = true;
-    // When false the user's dismiss paths (close button, backdrop, Escape, standalone window close)
-    // are refused; the page's window.close and the host's Dismiss still close.
-    bool allowDismiss = true;
-    // Trimmed HTML hex or "" for the default theme.
-    std::string backgroundColor;
+const double kDefaultContentWidth = 400;
+const double kDefaultContentHeight = 560;
+const double kDefaultMaximumContentHeight = 720;
+const double kDefaultEdgeMargin = 16;
 
-    // Desktop-only keys, set by wrappers.
+struct SurfaceConfig {
+    // Points (macOS) or DIPs (Windows) of web content.
+    double preferredContentWidth = kDefaultContentWidth;
+    double preferredContentHeight = kDefaultContentHeight;
+    double maximumContentHeight = kDefaultMaximumContentHeight;
+    double edgeMargin = kDefaultEdgeMargin;
+    // When false the player's dismiss paths (Esc, a click on the backdrop, the standalone window's
+    // close button) are refused; the page's window.close and the host's Dismiss still close.
+    bool allowDismiss = true;
+    bool autoClose = true;
+
+    // Desktop only. Attached draws the card over the host window; window opens its own window
+    // (no host window, or the editor's play mode).
     Presentation presentation = Presentation::Attached;
-    double width = 0;   // points; 0 = 480 x 720 default
-    double height = 0;
+    // Debug only: lets file:// test pages load. Never set it in a shipped game.
     bool allowFileUrls = false;
 };
 
-// Parses the config JSON. NULL / empty / malformed JSON yields the defaults.
+// The mobile normalization: invalid values take their defaults.
+SurfaceConfig normalizedConfig(const SurfaceConfig &config);
+
+// Parses and normalizes the wrapper JSON. NULL, empty or malformed JSON yields the defaults.
 SurfaceConfig parseSurfaceConfig(const std::string &json);
 
-// Desktop sizing rule, all values in points (DPI-independent).
-const double kCardDefaultWidth = 480;
-const double kCardDefaultHeight = 720;
-// Smallest card the checkout is laid out for; a smaller explicit width or height is raised to it.
-const double kMinSurfaceWidth = 400;
-const double kMinSurfaceHeight = 500;
-// Space kept between the card and the host client edges.
-const double kHostMargin = 24;
-// Never below this even in a tiny host window.
-const double kAbsoluteFloorWidth = 200;
-const double kAbsoluteFloorHeight = 240;
+// The card never shrinks below this, even in a tiny host window.
+const double kMinCardWidth = 200;
+const double kMinCardHeight = 240;
 
-struct SurfaceSize {
+struct CardGeometry {
     double width;
-    double height;
+    double restingHeight;
+    double expandedHeight;
 };
 
-// Explicit width / height when set, else the 480 x 720 default; raised to the minimum; then clamped to
-// the host client area minus the margin (the margin wins over the minimum, down to the absolute
-// floor). Host dimensions <= 0 mean "no host" (window presentation): no clamp.
-SurfaceSize resolveSurfaceSize(const SurfaceConfig &config, double hostClientWidth, double hostClientHeight);
+// Available space wins, as on mobile. The host's content size minus the edge margin on each side is
+// what is available (never below the minimum card size). The width is the preferred width within
+// it. The expanded height is the maximum (or everything available when the maximum is 0) within
+// it, and the resting height is the preferred height, limited by the expanded height. A host size
+// <= 0 means no host: the preferred size, with an expanded height of the maximum (the preferred
+// height when the maximum is 0).
+CardGeometry resolveCardGeometry(const SurfaceConfig &config, double hostWidth, double hostHeight);
 
 // Load-failure policy shared by both hosts (same policy as the mobile SDKs).
 const double kStallRetrySeconds = 1.25;

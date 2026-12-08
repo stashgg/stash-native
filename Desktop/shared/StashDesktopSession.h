@@ -1,7 +1,7 @@
 // One checkout presentation, from open to teardown, as a pure state machine. Both desktop hosts
 // drive it: the bridge's messages, navigation decisions and user dismiss requests come in, host
 // events and surface commands go out through SessionHost. This is where the callback contract
-// shared with the mobile SDKs lives (once-guards, which paths emit dialogDismissed, the page's
+// shared with the mobile SDKs lives (once-guards, which paths emit cardDismissed, the page's
 // lock, resting and expanded height, external-browser handoff, the telemetry snapshot), so the
 // two OS cores cannot drift from each other.
 #ifndef STASH_DESKTOP_SESSION_H
@@ -109,13 +109,13 @@ public:
 
     // First finished main-frame load of the presentation: pageLoaded once, spinner hides.
     void handlePageFinished(double loadTimeMs);
-    // Load failure / deadline / repeated web-process crash: closes without dialogDismissed.
+    // Load failure / deadline / repeated web-process crash: closes without cardDismissed.
     void handleNetworkError();
 
-    // Close button, backdrop click, Esc, window close button. False when refused (purchase
+    // Backdrop click, Esc, the standalone window's close button. False when refused (the page's lock,
     // processing, or allowDismiss = false).
     bool requestUserDismiss();
-    // StashNativeDesktop_Dismiss: closes and emits dialogDismissed.
+    // StashNativeDesktop_Dismiss: closes and emits cardDismissed.
     void dismiss();
     // StashNativeDesktop_ResetPresentationState: closes with no events.
     void reset();

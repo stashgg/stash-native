@@ -24,6 +24,13 @@ const char *environmentApiBase(Environment env) {
 
 // No platform: the enum only knows IOS / ANDROID and desktop is correctly UNDEFINED. Saved payment
 // methods are keyed by user id, so reusing this id shows the returning-player preselect.
+// Howling Woods: the test instance every sample ships as its default, with the mobile samples'
+// values (iOS ViewController.swift, Android MainViewModel.java).
+const wchar_t *const kSampleAppUserModelId = L"com.stash.native.desktop";
+const char *const kDefaultAppId = "4fe1c1a4-b136-4187-82f2-61c9983eedf2";
+const char *const kDefaultIngressSecret =
+    "VDBsMm5zRU9weHk5RTZ6X0p2Y3hnLVhrMHVvS21QMG5wYTBJcmhHUHdWTV93Y0dDWVluV0hQd1ZYWHRiYWk2UA==";
+
 const char *const kDefaultCheckoutPayload =
     "{\n"
     "  \"user\": {\n"
@@ -54,7 +61,7 @@ static std::string extractUrlField(const std::string &json) {
 bool generateCheckoutUrl(const Settings &settings, const std::string &payload, std::string &urlOut, std::string &errorOut) {
     std::string signature;
     if (!hmacSignature(settings.appId, settings.ingressSecret, payload, signature)) {
-        errorOut = "Could not sign the request (empty ingress secret or HMAC failure)";
+        errorOut = "Could not sign the request: the ingress secret is not valid base64";
         return false;
     }
     HINTERNET session = WinHttpOpen(L"StashNativeDesktopSample/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,

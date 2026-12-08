@@ -7,6 +7,7 @@
 
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <shobjidl.h>
 #include <winver.h>
 
 #include <vector>
@@ -273,9 +274,18 @@ TelemetryFacts gatherTelemetryFacts() {
         f.osVersion = std::to_string(os.dwMajorVersion) + "." + std::to_string(os.dwMinorVersion) + "." +
                       std::to_string(os.dwBuildNumber);
     }
+    // app.id: the process's AppUserModelID when it set one (the closest Windows has to a bundle
+    // identifier), else the executable's name.
+    PWSTR appUserModelId = nullptr;
+    if (SUCCEEDED(GetCurrentProcessExplicitAppUserModelID(&appUserModelId)) && appUserModelId != nullptr) {
+        f.appId = narrow(appUserModelId);
+        CoTaskMemFree(appUserModelId);
+    }
     wchar_t path[MAX_PATH] = {0};
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) > 0) {
-        f.appId = narrow(PathFindFileNameW(path));
+        if (f.appId.empty()) {
+            f.appId = narrow(PathFindFileNameW(path));
+        }
         DWORD ignored = 0;
         DWORD size = GetFileVersionInfoSizeW(path, &ignored);
         std::vector<BYTE> data(size);
@@ -460,7 +470,7 @@ void wireWebView(ICoreWebView2 *webView) {
                            }
                            LPWSTR source = nullptr;
                            if (SUCCEEDED(sender->get_Source(&source)) && source != nullptr) {
-                               Core::instance().presenter().updateTrustHeader(narrow(source));
+                               Core::instance().presenter().pageUrlChanged(narrow(source));
                                CoTaskMemFree(source);
                            }
                            Core::instance().presenter().setLoading(false);
@@ -479,7 +489,7 @@ void wireWebView(ICoreWebView2 *webView) {
                            }
                            LPWSTR source = nullptr;
                            if (SUCCEEDED(sender->get_Source(&source)) && source != nullptr) {
-                               Core::instance().presenter().updateTrustHeader(narrow(source));
+                               Core::instance().presenter().pageUrlChanged(narrow(source));
                                CoTaskMemFree(source);
                            }
                            return S_OK;

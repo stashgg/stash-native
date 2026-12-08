@@ -56,12 +56,18 @@ static void writeValue(HKEY key, const wchar_t *name, const std::string &value) 
 }
 
 Settings Settings::load() {
+    // The Howling Woods test instance is the default, as in the mobile samples.
     Settings s;
+    s.appId = kDefaultAppId;
+    s.ingressSecret = kDefaultIngressSecret;
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
         return s;
     }
-    s.appId = readValue(key, L"appId");
+    std::string savedAppId = readValue(key, L"appId");
+    if (!savedAppId.empty()) {
+        s.appId = savedAppId;
+    }
     std::string env = readValue(key, L"environment");
     s.environment = env == "production" ? Environment::Production : env == "staging" ? Environment::Staging : Environment::Test;
     RegCloseKey(key);
@@ -151,9 +157,10 @@ enum ControlId {
     kAllowDismiss,
     kWindowMode,
     kInspectable,
-    kBackground,
     kWidth,
     kHeight,
+    kMaximum,
+    kMargin,
     kStatus,
     kLog
 };
@@ -218,14 +225,20 @@ std::string configJson(bool localFiles) {
     std::string json = "{\"autoClose\":" + std::string(checked(kAutoClose) ? "true" : "false") +
                        ",\"allowDismiss\":" + std::string(checked(kAllowDismiss) ? "true" : "false") +
                        ",\"presentation\":\"" + std::string(checked(kWindowMode) ? "window" : "attached") + "\"";
-    std::string background = text(kBackground);
-    if (!background.empty()) {
-        json += ",\"backgroundColor\":\"" + background + "\"";
+    // The mobile card's sizes. An empty field is left out so the default applies; the SDK
+    // normalizes the rest. The facade's helper formats the number locale-free.
+    const std::pair<ControlId, const char *> sizes[] = {
+        {kWidth, STASH_NATIVE_DESKTOP_CONFIG_PREFERRED_CONTENT_WIDTH},
+        {kHeight, STASH_NATIVE_DESKTOP_CONFIG_PREFERRED_CONTENT_HEIGHT},
+        {kMaximum, STASH_NATIVE_DESKTOP_CONFIG_MAXIMUM_CONTENT_HEIGHT},
+        {kMargin, STASH_NATIVE_DESKTOP_CONFIG_EDGE_MARGIN},
+    };
+    for (const auto &size : sizes) {
+        std::string value = text(size.first);
+        if (!value.empty()) {
+            stash::detail::appendSize(json, size.second, static_cast<float>(std::atof(value.c_str())));
+        }
     }
-    // Empty, non-positive or non-finite means the default size, so the key is left out. The
-    // facade's appendDimension applies the same rule and formats the number locale-free.
-    stash::detail::appendDimension(json, "width", static_cast<float>(std::atof(text(kWidth).c_str())));
-    stash::detail::appendDimension(json, "height", static_cast<float>(std::atof(text(kHeight).c_str())));
     if (localFiles) {
         json += ",\"allowFileUrls\":true";
     }
@@ -274,13 +287,16 @@ void buildControls() {
     Button_SetCheck(control(kAutoClose), BST_CHECKED);
     Button_SetCheck(control(kAllowDismiss), BST_CHECKED);
     y += 30;
-    label(L"Background", 16, y);
-    make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 124, y, 200, 24, kBackground);
-    y += 32;
+    // The mobile card's config; empty fields take the defaults (400, 560, 720, 16).
     label(L"Width", 16, y);
     make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 124, y, 80, 24, kWidth);
     label(L"Height", 210, y);
     make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 318, y, 80, 24, kHeight);
+    y += 32;
+    label(L"Max height", 16, y);
+    make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 124, y, 80, 24, kMaximum);
+    label(L"Edge margin", 210, y);
+    make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 318, y, 80, 24, kMargin);
     y += 32;
     make(L"STATIC", L"Ready", SS_LEFT, 124, y, 480, 20, kStatus);
     y += 28;
@@ -297,7 +313,7 @@ void onCommand(int id, int notification) {
     if (g_window.initializing) {
         return;
     }
-    stash::StashNativeCard &card = stash::StashNativeCard::getInstance();
+    stash::StashNative &card = stash::StashNative::getInstance();
     if ((id == kAppId || id == kSecret || id == kUrl) && notification == EN_CHANGE) {
         saveSettings();
         return;
@@ -348,18 +364,18 @@ void onCommand(int id, int notification) {
             SetWindowTextW(control(kLog), L"");
             break;
         case kInspectable:
-            stash::StashNativeCard::setInspectableWebViewsEnabled(checked(kInspectable));
+            stash::StashNative::setInspectableWebViewsEnabled(checked(kInspectable));
             break;
         default:
             break;
     }
 }
 
-struct StatusListener : stash::StashNativeCardListener {
+struct StatusListener : stash::StashNative::StashNativeListener {
     void onPaymentSuccess(const std::string &order) override { setStatus("Payment success: " + (order.empty() ? "(no order)" : order)); }
     void onPaymentFailure() override { setStatus("Payment failed"); }
-    void onDialogDismissed() override { setStatus("Dismissed"); }
-    void onPageLoaded(double ms) override { setStatus("Page loaded in " + std::to_string(static_cast<int>(ms)) + " ms"); }
+    void onCardDismissed() override { setStatus("Dismissed"); }
+    void onPageLoaded(long long ms) override { setStatus("Page loaded in " + std::to_string(ms) + " ms"); }
     void onNetworkError() override { setStatus("Network error"); }
     // The URL can carry session parameters: the status names the origin only.
     void onExternalPayment(const std::string &url) override { setStatus("External payment: " + urlOrigin(url)); }
@@ -375,7 +391,7 @@ LRESULT CALLBACK SampleWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         case WM_CTLCOLORSTATIC:
             return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
         case WM_CLOSE:
-            stash::StashNativeCard::getInstance().shutdown();
+            stash::StashNative::getInstance().shutdown();
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
@@ -401,7 +417,7 @@ HWND createSampleWindow(HINSTANCE instance) {
 
     g_window.settings = Settings::load();
     g_window.scale = GetDpiForSystem() / 96.0;
-    std::wstring title = L"Stash Native Desktop Sample " + widen(stash::StashNativeCard::getVersion());
+    std::wstring title = L"Stash Native Desktop Sample " + widen(stash::StashNative::getVersion());
     RECT frame = {0, 0, px(676), px(690)};
     AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
     g_window.hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
@@ -415,7 +431,7 @@ HWND createSampleWindow(HINSTANCE instance) {
     g_window.initializing = false;
 
     // The window is both the UI and the host the card is presented over.
-    stash::StashNativeCard &card = stash::StashNativeCard::getInstance();
+    stash::StashNative &card = stash::StashNative::getInstance();
     card.setHostWindow(g_window.hwnd);
     card.setListener(&g_listener);
     // The listener replaced the ABI callback; the log needs it back, so chain through the log.

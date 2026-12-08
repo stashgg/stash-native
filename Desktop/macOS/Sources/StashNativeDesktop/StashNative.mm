@@ -1,9 +1,9 @@
 //
-//  StashNativeCard.mm
+//  StashNative.mm
 //  StashNativeDesktop
 //
-//  AppKit facade: the public StashNativeCard singleton over StashDesktopCore, and the mapping
-//  from ABI event types to StashNativeCardDelegate.
+//  AppKit facade: the public StashNative singleton over StashDesktopCore, and the mapping
+//  from ABI event types to StashNativeDelegate.
 //
 
 #import "StashNativeCardPrivate.h"
@@ -18,18 +18,18 @@ static void StashRunOnMain(dispatch_block_t block) {
     }
 }
 
-@implementation StashNativeCard
+@implementation StashNative
 
 + (instancetype)sharedInstance {
-    static StashNativeCard *instance = nil;
+    static StashNative *instance = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        instance = [[StashNativeCard alloc] init];
+        instance = [[StashNative alloc] init];
     });
     return instance;
 }
 
-+ (NSString *)sdkVersion {
++ (NSString *)getVersion {
     return @STASH_NATIVE_DESKTOP_VERSION;
 }
 
@@ -60,6 +60,7 @@ static void StashRunOnMain(dispatch_block_t block) {
 }
 
 - (void)openCardWithURL:(NSString *)url config:(StashNativeCardConfig *)config {
+    // Copied and normalized here, at the opening boundary, as on iOS.
     stash::desktop::SurfaceConfig surface = StashSurfaceConfigFromCardConfig(config);
     NSString *urlCopy = [url copy];
     StashRunOnMain(^{
@@ -109,39 +110,37 @@ static void StashRunOnMain(dispatch_block_t block) {
 
 @end
 
-@implementation StashNativeCard (Internal)
+@implementation StashNative (Internal)
 
 // Always on the main thread (the core dispatches asynchronously, as iOS does for its delegate).
 - (void)deliverEventType:(NSString *)type payload:(NSString *)payload {
-    id<StashNativeCardDelegate> delegate = self.delegate;
+    id<StashNativeDelegate> delegate = self.delegate;
     if (!delegate) {
         return;
     }
     if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidCompletePaymentWithOrder:)]) {
-            [delegate stashNativeCardDidCompletePaymentWithOrder:payload.length > 0 ? payload : nil];
-        } else if ([delegate respondsToSelector:@selector(stashNativeCardDidCompletePayment)]) {
-            [delegate stashNativeCardDidCompletePayment];
+        if ([delegate respondsToSelector:@selector(stashNativeDidCompletePaymentWithOrder:)]) {
+            [delegate stashNativeDidCompletePaymentWithOrder:payload.length > 0 ? payload : nil];
         }
     } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidFailPayment)]) {
-            [delegate stashNativeCardDidFailPayment];
+        if ([delegate respondsToSelector:@selector(stashNativeDidFailPayment)]) {
+            [delegate stashNativeDidFailPayment];
         }
-    } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidDismiss)]) {
-            [delegate stashNativeCardDidDismiss];
+    } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED]) {
+        if ([delegate respondsToSelector:@selector(stashNativeDidDismissCard)]) {
+            [delegate stashNativeDidDismissCard];
         }
     } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidLoadPage:)]) {
-            [delegate stashNativeCardDidLoadPage:std::strtod(payload.UTF8String ?: "0", nullptr)];
+        if ([delegate respondsToSelector:@selector(stashNativeDidLoadPage:)]) {
+            [delegate stashNativeDidLoadPage:std::strtod(payload.UTF8String ?: "0", nullptr)];
         }
     } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidEncounterNetworkError)]) {
-            [delegate stashNativeCardDidEncounterNetworkError];
+        if ([delegate respondsToSelector:@selector(stashNativeDidEncounterNetworkError)]) {
+            [delegate stashNativeDidEncounterNetworkError];
         }
     } else if ([type isEqualToString:@STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT]) {
-        if ([delegate respondsToSelector:@selector(stashNativeCardDidRequestExternalPaymentWithURL:)]) {
-            [delegate stashNativeCardDidRequestExternalPaymentWithURL:payload];
+        if ([delegate respondsToSelector:@selector(stashNativeDidRequestExternalPaymentWithURL:)]) {
+            [delegate stashNativeDidRequestExternalPaymentWithURL:payload];
         }
     }
     // The diagnostics have no delegate method; they reach the C ABI callback only. The page's

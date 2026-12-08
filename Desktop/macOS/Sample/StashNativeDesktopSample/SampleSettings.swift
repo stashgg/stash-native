@@ -2,9 +2,11 @@
 //  SampleSettings.swift
 //  StashNativeDesktopSample
 //
-//  Credentials and last-used values. The app id and environment live in UserDefaults. The
-//  ingress secret is a server secret that must never ship in a real client, and a generated
-//  checkout URL carries a signed token: both stay in memory for the session only.
+//  Credentials and last-used values. The sample starts on the Howling Woods test instance, the
+//  same default as the mobile samples; a test instance's App ID and ingress secret may live in
+//  sample source. Another instance's ingress secret is a server secret that must never ship in a
+//  real client, so an edited secret, like a generated checkout URL (it carries a signed token),
+//  stays in memory for the session only.
 //
 
 import Foundation
@@ -34,8 +36,16 @@ enum StashEnvironment: String, CaseIterable {
 enum SampleSettings {
     private static let defaults = UserDefaults.standard
 
+    /// The Howling Woods test instance, with the values of the mobile samples (iOS
+    /// ViewController.swift, Android MainViewModel.java). The secret is stored base64-encoded and
+    /// decoded into the HMAC key, as on mobile.
+    static let defaultInstanceName = "Howling Woods"
+    static let defaultAppId = "4fe1c1a4-b136-4187-82f2-61c9983eedf2"
+    static let defaultIngressSecret =
+        "VDBsMm5zRU9weHk5RTZ6X0p2Y3hnLVhrMHVvS21QMG5wYTBJcmhHUHdWTV93Y0dDWVluV0hQd1ZYWHRiYWk2UA=="
+
     static var appId: String {
-        get { defaults.string(forKey: "stash.appId") ?? "" }
+        get { defaults.string(forKey: "stash.appId") ?? defaultAppId }
         set { defaults.set(newValue, forKey: "stash.appId") }
     }
 
@@ -47,7 +57,7 @@ enum SampleSettings {
         }
         set { sessionSecret = newValue }
     }
-    private static var sessionSecret = ""
+    private static var sessionSecret = defaultIngressSecret
     private static let purgeLegacySecret: Void = defaults.removeObject(forKey: "stash.ingressSecret")
 
     static var environment: StashEnvironment {

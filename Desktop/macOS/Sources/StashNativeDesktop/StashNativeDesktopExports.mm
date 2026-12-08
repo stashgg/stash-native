@@ -18,16 +18,6 @@ static void StashRunOnMain(dispatch_block_t block) {
     }
 }
 
-// Lifetime barriers: the caller relies on the effect once the call returns (a managed domain
-// about to unload, a callback about to become invalid), so an off-main call waits.
-static void StashRunOnMainSync(dispatch_block_t block) {
-    if ([NSThread isMainThread]) {
-        block();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), block);
-    }
-}
-
 static NSString *StashStringFromC(const char *s) {
     if (s == nullptr) {
         return @"";
@@ -38,10 +28,12 @@ static NSString *StashStringFromC(const char *s) {
 
 extern "C" {
 
+// A lifetime barrier (a managed domain about to unload, a callback about to become invalid): once
+// this returns, the old callback is not running and is never called again. It takes effect on the
+// calling thread instead of waiting for the main queue, which would deadlock a main thread that is
+// itself waiting for the caller.
 void StashNativeDesktop_SetEventCallback(StashNativeDesktopEventCallback callback, void *userData) {
-    StashRunOnMainSync(^{
-        [[StashDesktopCore sharedInstance] setEventCallback:callback userData:userData];
-    });
+    [[StashDesktopCore sharedInstance] setEventCallback:callback userData:userData];
 }
 
 void StashNativeDesktop_SetHostWindow(void *nativeWindowHandle) {
@@ -107,8 +99,11 @@ const char *StashNativeDesktop_GetVersion(void) {
     return STASH_NATIVE_DESKTOP_VERSION;
 }
 
+// The callback is cleared before this returns, as with SetEventCallback(NULL); the webviews are
+// released on the main queue.
 void StashNativeDesktop_Shutdown(void) {
-    StashRunOnMainSync(^{
+    [[StashDesktopCore sharedInstance] setEventCallback:nullptr userData:nullptr];
+    StashRunOnMain(^{
         [[StashDesktopCore sharedInstance] shutdown];
     });
 }

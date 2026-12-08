@@ -70,7 +70,7 @@ int64_t SessionHost::nowUnixMs() const {
 }
 
 Session::Session(SessionHost &host, const SurfaceConfig &config, bool systemPrefersDark)
-    : host_(host), config_(config), dark_(theme::effectiveThemeIsDark(config.backgroundColor, systemPrefersDark)),
+    : host_(host), config_(normalizedConfig(config)), dark_(systemPrefersDark),
       openedAt_(host.nowUnixMs()) {}
 
 std::string Session::themedUrl(const std::string &u) const {
@@ -188,7 +188,7 @@ void Session::handleWindowClose() {
     finishWithDismissEvent();
 }
 
-// externalBrowser(url, {keepOpen}). By default the card closes without dialogDismissed and the
+// externalBrowser(url, {keepOpen}). By default the card closes without cardDismissed and the
 // system browser opens. With keepOpen the browser opens and the card stays for the player's
 // return; the event is then informational and the card ends with its own events. Desktop never
 // reports the browser closing.
@@ -395,7 +395,7 @@ void Session::reset() {
 // wrapper may open the next checkout from inside the callback.
 // Idempotent: a terminal event is delivered synchronously, and an integrator may call Dismiss
 // or Reset from inside it. The re-entrant call finishes the session; the outer path then finds
-// it finished and closes nothing twice. dismissEmitted_ keeps dialogDismissed to one.
+// it finished and closes nothing twice. dismissEmitted_ keeps cardDismissed to one.
 void Session::finishWithoutDismissEvent() {
     if (finished_) {
         return;
@@ -410,7 +410,7 @@ void Session::finishWithDismissEvent() {
     finishWithoutDismissEvent();
     if (!dismissEmitted_) {
         dismissEmitted_ = true;
-        host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED, "");
+        host_.emitEvent(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED, "");
     }
 }
 

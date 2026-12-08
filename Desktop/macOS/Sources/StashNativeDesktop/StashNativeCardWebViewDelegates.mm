@@ -278,7 +278,7 @@ static void StashAddTimerToMainRunLoop(NSTimer *timer) {
     if ([scheme isEqualToString:@"file"] || [scheme isEqualToString:@"data"]) {
         [self markInitialLoadComplete];
     }
-    [[_core presenter] updateTrustHeaderForURL:webView.URL];
+    [[_core presenter] pageURLChanged:webView.URL];
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
@@ -287,7 +287,7 @@ static void StashAddTimerToMainRunLoop(NSTimer *timer) {
         return;
     }
     [[_core presenter] setLoading:NO];
-    [[_core presenter] updateTrustHeaderForURL:webView.URL];
+    [[_core presenter] pageURLChanged:webView.URL];
     _pageFinished = YES;
     double loadTimeMs = (CFAbsoluteTimeGetCurrent() - _pageLoadStartTime) * 1000.0;
     session->handlePageFinished(loadTimeMs);

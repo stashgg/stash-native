@@ -230,37 +230,14 @@ static void testThemeParameter() {
 // -- Theme --
 
 static void testColors() {
-    uint32_t c = 0;
-    CHECK(theme::parseHexColor("#112233", c) && c == 0xFF112233);
-    CHECK(theme::parseHexColor("#123", c) && c == 0xFF112233);
-    CHECK(theme::parseHexColor("#80112233", c) && c == 0x80112233);
-    CHECK(theme::parseHexColor("  #1E1E1E ", c) && c == 0xFF1E1E1E);
-    CHECK(theme::parseHexColor("1e1e1e", c) && c == 0xFF1E1E1E);
-    CHECK(!theme::parseHexColor("#12345", c));
-    CHECK(!theme::parseHexColor("#zzzzzz", c));
-    CHECK(!theme::parseHexColor("", c));
-    CHECK(!theme::parseHexColor("   ", c));
-
-    CHECK(theme::isDarkColor(0xFF000000));
-    CHECK(theme::isDarkColor(0xFF1E1E1E));
-    CHECK(!theme::isDarkColor(0xFFFFFFFF));
-    CHECK(!theme::isDarkColor(0xFFF7F9F4));
-
-    CHECK(theme::effectiveThemeIsDark("", true));
-    CHECK(!theme::effectiveThemeIsDark("", false));
-    CHECK(theme::effectiveThemeIsDark("#000000", false));
-    CHECK(!theme::effectiveThemeIsDark("#FFFFFF", true));
-    CHECK(theme::effectiveThemeIsDark("not-a-color", true));
-    CHECK_EQ(theme::cardBackgroundArgb("", true), theme::kDarkBackgroundArgb);
-    CHECK_EQ(theme::cardBackgroundArgb("", false), theme::kLightBackgroundArgb);
-    CHECK_EQ(theme::cardBackgroundArgb("#123", false), 0xFF112233u);
+    // Light or dark follows the system appearance; mobile 3.x removed the custom colour.
+    CHECK_EQ(theme::cardBackgroundArgb(true), theme::kDarkBackgroundArgb);
+    CHECK_EQ(theme::cardBackgroundArgb(false), theme::kLightBackgroundArgb);
     CHECK_EQ(theme::cssHex(0x80112233), std::string("#112233"));
     std::string script = theme::darkCardScript(0xFF1E1E1E);
     CHECK(contains(script, "var BG='#1E1E1E'"));
     CHECK(contains(script, "color-scheme"));
 }
-
-// -- JSON --
 
 static void testJson() {
     std::string obj = "{ \"a\": \"x\\\"y\", \"b\": true, \"n\": 1.5, \"o\": {\"k\": [1, 2]}, \"u\": \"\\u00e9\\ud83d\\ude00\" }";
@@ -303,7 +280,7 @@ static void testJson() {
     // Number parsing ignores a decimal-comma process locale.
     if (std::setlocale(LC_NUMERIC, "de_DE.UTF-8") != nullptr || std::setlocale(LC_NUMERIC, "de-DE") != nullptr) {
         CHECK(near(json::getNumber("{\"a\":0.55}", "a", 0), 0.55));
-        CHECK(near(parseSurfaceConfig("{\"width\":640.5}").width, 640.5));
+        CHECK(near(parseSurfaceConfig("{\"preferredContentWidth\":640.5}").preferredContentWidth, 640.5));
         std::setlocale(LC_NUMERIC, "C");
     }
     CHECK_EQ(json::getString("{\"u\":\"https://x/?a=1\\u0026b=2\\/c\"}", "u", ""), std::string("https://x/?a=1&b=2/c"));
@@ -348,31 +325,49 @@ static void testJson() {
 // -- Config --
 
 static void testConfigDefaults() {
+    // The mobile 3.x card defaults.
     SurfaceConfig card = parseSurfaceConfig("");
+    CHECK(near(card.preferredContentWidth, 400));
+    CHECK(near(card.preferredContentHeight, 560));
+    CHECK(near(card.maximumContentHeight, 720));
+    CHECK(near(card.edgeMargin, 16));
     CHECK(card.autoClose);
     CHECK(card.allowDismiss);
-    CHECK(card.backgroundColor.empty());
     CHECK(card.presentation == Presentation::Attached);
-    CHECK(near(card.width, 0) && near(card.height, 0));
     CHECK(!card.allowFileUrls);
 }
 
 static void testConfigParsing() {
-    // Mobile keys the wrappers still send are unknown here and ignored.
     std::string cardJson =
-        "{\"forcePortrait\":true,\"cardHeightRatioPortrait\":5,\"autoClose\":false,\"backgroundColor\":\" #1e1e1e \","
-        "\"presentation\":\"window\",\"width\":640,\"height\":-3,\"allowFileUrls\":true,\"unknownKey\":{\"x\":1}}";
+        "{\"preferredContentWidth\":480,\"preferredContentHeight\":600,\"maximumContentHeight\":0,\"edgeMargin\":24,"
+        "\"autoClose\":false,\"allowDismiss\":false,\"presentation\":\"window\",\"allowFileUrls\":true,"
+        "\"backgroundColor\":\"#1e1e1e\",\"width\":640,\"unknownKey\":{\"x\":1}}";
     SurfaceConfig card = parseSurfaceConfig(cardJson);
-    // Unknown keys (former mobile fields) are ignored without disturbing the known ones.
+    CHECK(near(card.preferredContentWidth, 480));
+    CHECK(near(card.preferredContentHeight, 600));
+    // 0 is valid: the expanded card takes all available height.
+    CHECK(near(card.maximumContentHeight, 0));
+    CHECK(near(card.edgeMargin, 24));
     CHECK(!card.autoClose);
-    CHECK_EQ(card.backgroundColor, std::string("#1e1e1e"));
+    CHECK(!card.allowDismiss);
     CHECK(card.presentation == Presentation::Window);
-    CHECK(near(card.width, 640));
-    CHECK(near(card.height, 0));
     CHECK(card.allowFileUrls);
-    SurfaceConfig cardNoDismiss = parseSurfaceConfig("{\"allowDismiss\":false}");
-    CHECK(!cardNoDismiss.allowDismiss);
-    CHECK(parseSurfaceConfig("{}").allowDismiss);
+
+    // Normalization, as on mobile: invalid dimensions take their defaults.
+    SurfaceConfig invalid = parseSurfaceConfig(
+        "{\"preferredContentWidth\":0,\"preferredContentHeight\":-3,\"maximumContentHeight\":-1,\"edgeMargin\":-5}");
+    CHECK(near(invalid.preferredContentWidth, 400));
+    CHECK(near(invalid.preferredContentHeight, 560));
+    CHECK(near(invalid.maximumContentHeight, 720));
+    CHECK(near(invalid.edgeMargin, 16));
+    SurfaceConfig typed;
+    typed.preferredContentWidth = std::nan("");
+    typed.maximumContentHeight = INFINITY;
+    typed.edgeMargin = 0;
+    SurfaceConfig normalized = normalizedConfig(typed);
+    CHECK(near(normalized.preferredContentWidth, 400));
+    CHECK(near(normalized.maximumContentHeight, 720));
+    CHECK(near(normalized.edgeMargin, 0));
 
     // A truncated or garbled config never leaks a partial read: every field takes its default.
     SurfaceConfig malformed = parseSurfaceConfig("{\"autoClose\":false");
@@ -389,28 +384,35 @@ static void testConfigParsing() {
     CHECK(notObject.autoClose);
 }
 
-static void testSizingRule() {
+static void testCardGeometry() {
     SurfaceConfig card = parseSurfaceConfig("{}");
-    SurfaceSize s = resolveSurfaceSize(card, 1920, 1080);
-    CHECK(near(s.width, 480) && near(s.height, 720));
-    // Explicit size, raised to the minimum.
-    SurfaceConfig explicitSize = parseSurfaceConfig("{\"width\":300,\"height\":900}");
-    s = resolveSurfaceSize(explicitSize, 1920, 1080);
-    CHECK(near(s.width, 400) && near(s.height, 900));
-    SurfaceConfig typedSize = parseSurfaceConfig("{\"width\":640,\"height\":700}");
-    s = resolveSurfaceSize(typedSize, 1920, 1080);
-    CHECK(near(s.width, 640) && near(s.height, 700));
-    // Host clamp: 1280x720 host leaves 672 of height.
-    s = resolveSurfaceSize(card, 1280, 720);
-    CHECK(near(s.width, 480) && near(s.height, 672));
-    // The margin wins over the minimum, down to the absolute floor.
-    s = resolveSurfaceSize(card, 420, 300);
-    CHECK(near(s.width, 372) && near(s.height, 252));
-    s = resolveSurfaceSize(card, 100, 100);
-    CHECK(near(s.width, kAbsoluteFloorWidth) && near(s.height, kAbsoluteFloorHeight));
-    // Window presentation: no host, no clamp.
-    s = resolveSurfaceSize(card, 0, 0);
-    CHECK(near(s.width, 480) && near(s.height, 720));
+    // Room for everything: 400 wide, resting 560, expanded 720.
+    CardGeometry g = resolveCardGeometry(card, 1920, 1080);
+    CHECK(near(g.width, 400) && near(g.restingHeight, 560) && near(g.expandedHeight, 720));
+    // Available space wins: a 1280 x 720 host leaves 688 of height after the 16 margins.
+    g = resolveCardGeometry(card, 1280, 720);
+    CHECK(near(g.width, 400) && near(g.restingHeight, 560) && near(g.expandedHeight, 688));
+    g = resolveCardGeometry(card, 1280, 500);
+    CHECK(near(g.restingHeight, 468) && near(g.expandedHeight, 468));
+    g = resolveCardGeometry(card, 300, 900);
+    CHECK(near(g.width, 268));
+    // Maximum 0: the expanded card takes all available height.
+    g = resolveCardGeometry(parseSurfaceConfig("{\"maximumContentHeight\":0}"), 1920, 1080);
+    CHECK(near(g.expandedHeight, 1048) && near(g.restingHeight, 560));
+    // A maximum below the preferred height limits the resting height too.
+    g = resolveCardGeometry(parseSurfaceConfig("{\"maximumContentHeight\":500}"), 1920, 1080);
+    CHECK(near(g.restingHeight, 500) && near(g.expandedHeight, 500));
+    // The margin follows the config.
+    g = resolveCardGeometry(parseSurfaceConfig("{\"edgeMargin\":100,\"maximumContentHeight\":0}"), 1920, 1080);
+    CHECK(near(g.expandedHeight, 880));
+    // A tiny host never shrinks the card below the minimum.
+    g = resolveCardGeometry(card, 100, 100);
+    CHECK(near(g.width, kMinCardWidth) && near(g.restingHeight, kMinCardHeight) && near(g.expandedHeight, kMinCardHeight));
+    // No host: the preferred size, expanded to the maximum, or to the preferred height when it is 0.
+    g = resolveCardGeometry(card, 0, 0);
+    CHECK(near(g.width, 400) && near(g.restingHeight, 560) && near(g.expandedHeight, 720));
+    g = resolveCardGeometry(parseSurfaceConfig("{\"maximumContentHeight\":0}"), 0, 0);
+    CHECK(near(g.expandedHeight, 560));
 }
 
 // -- Script --
@@ -494,7 +496,7 @@ static void testSuccessAutoClose() {
     CHECK_EQ(h.events[0].second, std::string("order-1"));
     CHECK(!s.isPresented());
     CHECK(s.isFinished());
-    // Once-guard: duplicates and later signals are dropped, no dialogDismissed.
+    // Once-guard: duplicates and later signals are dropped, no cardDismissed.
     s.handlePaymentSuccess("order-2");
     s.handlePaymentFailure();
     s.handleWindowClose();
@@ -512,7 +514,7 @@ static void testFailureAutoClose() {
     s.handlePaymentFailure();
     CHECK(!s.isPurchaseProcessing());
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE), 1);
-    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED));
+    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED));
     CHECK_EQ(h.closes, 1);
     s.handlePaymentSuccess("late");
     CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS));
@@ -530,13 +532,13 @@ static void testAutoCloseOff() {
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE), 1);
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS), 1);
     CHECK_EQ(h.events.back().second, std::string("{\"id\":1}"));
-    // The page (or user) closes afterwards: dialogDismissed fires exactly once.
+    // The page (or user) closes afterwards: cardDismissed fires exactly once.
     s.handleWindowClose();
-    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
     CHECK_EQ(h.closes, 1);
     s.handleWindowClose();
     s.dismiss();
-    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
 }
 
 static void testUserDismissPaths() {
@@ -545,14 +547,14 @@ static void testUserDismissPaths() {
         Session s(h, cardConfig(), false);
         CHECK(s.requestUserDismiss());
         CHECK_EQ(h.closes, 1);
-        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
         CHECK(!s.isPresented());
     }
     {
         RecordingHost h;
         Session s(h, cardConfig(), false);
         s.dismiss();
-        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
         CHECK_EQ(h.closes, 1);
     }
     {
@@ -568,7 +570,7 @@ static void testUserDismissPaths() {
         RecordingHost h;
         Session s(h, cardConfig(), false);
         CHECK(s.decideMainFrameNavigation("stashdemo://stash-pay/cancel") == NavigationDecision::Cancel);
-        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+        CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
         CHECK(h.deeplinks.empty());
     }
 }
@@ -589,7 +591,7 @@ static void testLock() {
     CHECK(!s.isPurchaseProcessing());
     CHECK(h.events.empty());
     CHECK(s.requestUserDismiss());
-    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
 }
 
 static void testProgrammaticDismissDuringProcessing() {
@@ -597,7 +599,7 @@ static void testProgrammaticDismissDuringProcessing() {
     Session s(h, cardConfig(), false);
     s.handleLock();
     s.dismiss();
-    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
     CHECK(!s.isPurchaseProcessing());
 }
 
@@ -609,7 +611,7 @@ static void testCardAllowDismiss() {
     // window.close still works with allowDismiss off.
     s.handleWindowClose();
     CHECK(!s.isPresented());
-    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED), 1);
+    CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED), 1);
 }
 
 // An integrator dismissing from inside the dismissal callback: one dismissal, one surface close.
@@ -617,7 +619,7 @@ struct ReentrantDismissHost : RecordingHost {
     Session *session = nullptr;
     void emitEvent(const std::string &type, const std::string &payload) override {
         RecordingHost::emitEvent(type, payload);
-        if (type == STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED && session != nullptr) {
+        if (type == STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED && session != nullptr) {
             session->dismiss();
         }
     }
@@ -629,7 +631,7 @@ static void testReentrantDismissFromCallback() {
     h.session = &s;
     s.handleMessage(STASH_SDK_MSG_WINDOW_CLOSE, "{}");
     CHECK_EQ(h.events.size(), size_t(1));
-    CHECK_EQ(h.events[0].first, std::string(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED));
+    CHECK_EQ(h.events[0].first, std::string(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED));
     CHECK_EQ(h.closes, 1);
     CHECK(!s.isPresented());
 }
@@ -699,14 +701,14 @@ static void testHapticAndUnknownMessages() {
 
 static void testExternalPayment() {
     RecordingHost h;
-    Session s(h, cardConfig("{\"backgroundColor\":\"#000\"}"), false);
+    Session s(h, cardConfig(), true);
     s.handleLock();
     s.handleMessage(STASH_SDK_MSG_EXTERNAL_PAYMENT, "{\"url\":\"pay.example.com/x?a=1\",\"keepOpen\":false}");
     CHECK_EQ(h.closes, 1);
     CHECK(!s.isPresented());
     CHECK(!s.isPurchaseProcessing());
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_EXTERNAL_PAYMENT), 1);
-    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED));
+    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED));
     std::string themed = "https://pay.example.com/x?a=1&theme=dark";
     CHECK_EQ(h.events[0].second, themed);
     CHECK_EQ(h.browser.size(), size_t(1));
@@ -959,7 +961,7 @@ static void testPageLoadedAndNetworkError() {
     s.handleNetworkError();
     CHECK_EQ(h.closes, 1);
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR), 1);
-    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_DIALOG_DISMISSED));
+    CHECK(!h.has(STASH_NATIVE_DESKTOP_EVENT_CARD_DISMISSED));
     CHECK(!s.isPresented());
     s.handleNetworkError();
     CHECK_EQ(h.countType(STASH_NATIVE_DESKTOP_EVENT_NETWORK_ERROR), 1);
@@ -970,7 +972,8 @@ static void testThemedUrl() {
     Session dark(h, cardConfig(), true);
     CHECK(dark.themeIsDark());
     CHECK_EQ(dark.themedUrl("https://x/?theme=light"), std::string("https://x/?theme=dark"));
-    Session light(h, cardConfig("{\"backgroundColor\":\"#FFFFFF\"}"), true);
+    // The system appearance decides; a backgroundColor key (removed in 3.0) is ignored.
+    Session light(h, cardConfig("{\"backgroundColor\":\"#000000\"}"), false);
     CHECK(!light.themeIsDark());
     CHECK_EQ(light.themedUrl("https://x/"), std::string("https://x/?theme=light"));
 }
@@ -978,7 +981,9 @@ static void testThemedUrl() {
 static void testVersion() {
     std::string v = STASH_NATIVE_DESKTOP_VERSION;
     CHECK(!v.empty());
-    CHECK(contains(v, "."));
+    // The numeric parts the Windows version resources use spell the same version.
+    CHECK_EQ(v, std::to_string(STASH_NATIVE_DESKTOP_VERSION_MAJOR) + "." + std::to_string(STASH_NATIVE_DESKTOP_VERSION_MINOR) + "." +
+                    std::to_string(STASH_NATIVE_DESKTOP_VERSION_PATCH));
 }
 
 int main() {
@@ -990,7 +995,7 @@ int main() {
     testJson();
     testConfigDefaults();
     testConfigParsing();
-    testSizingRule();
+    testCardGeometry();
     testScript();
     testSuccessAutoClose();
     testFailureAutoClose();

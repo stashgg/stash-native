@@ -5,7 +5,13 @@
 // Desktop/macOS/build_bundle.sh; this package is for the tests and for SPM consumers of the
 // AppKit facade.
 
+import Foundation
 import PackageDescription
+
+// The sample's Info.plist (bundle identifier and version) goes into its executable, so a plain
+// SwiftPM executable reports com.stash.native.desktop like an app bundle would.
+let sampleInfoPlist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("macOS/Sample/Info.plist").path
 
 let package = Package(
     name: "StashNativeDesktop",
@@ -48,7 +54,11 @@ let package = Package(
         .executableTarget(
             name: "StashNativeDesktopSample",
             dependencies: ["StashNativeDesktop"],
-            path: "macOS/Sample/StashNativeDesktopSample"
+            path: "macOS/Sample/StashNativeDesktopSample",
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                              "-Xlinker", sampleInfoPlist]),
+            ]
         ),
         .testTarget(
             name: "StashNativeDesktopTests",

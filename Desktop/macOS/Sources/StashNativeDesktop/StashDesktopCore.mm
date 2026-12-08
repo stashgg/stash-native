@@ -10,6 +10,8 @@
 
 #include <sys/sysctl.h>
 
+#include <mutex>
+
 #include "StashDesktopTheme.h"
 #include "StashDesktopUrl.h"
 #include "StashSdkScript.h"
@@ -48,6 +50,10 @@ public:
         }
     }
 
+    void applyExpanded(bool expanded) override {
+        [core_.presenter setExpanded:expanded animated:YES];
+    }
+
     void openDeeplinkExternally(const std::string &url) override {
         NSURL *nsurl = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()] ?: @""];
         if (!nsurl || ![[NSWorkspace sharedWorkspace] openURL:nsurl]) {
@@ -76,6 +82,10 @@ private:
     WKNavigation *_prewarmNavigation;
     std::atomic<bool> _presentedMirror;
     std::atomic<bool> _processingMirror;
+    // Guards the C callback. Delivery invokes it under the lock, so clearing it from another
+    // thread returns only once no call is in flight, without waiting for the main queue. Recursive:
+    // a callback may set the callback again.
+    std::recursive_mutex _callbackMutex;
     StashNativeDesktopEventCallback _callback;
     void *_callbackUserData;
 }
@@ -145,6 +155,7 @@ private:
 }
 
 - (void)setEventCallback:(StashNativeDesktopEventCallback)callback userData:(void *)userData {
+    std::lock_guard<std::recursive_mutex> lock(_callbackMutex);
     _callback = callback;
     _callbackUserData = userData;
 }
@@ -160,13 +171,15 @@ private:
     // Type and size only: payloads carry checkout URLs and order data, which never belong in logs.
     STASH_DESKTOP_LOG(@"StashNativeDesktop: event %s (%zu bytes)", type.c_str(), payload.size());
     dispatch_async(dispatch_get_main_queue(), ^{
-        StashNativeDesktopEventCallback cb = self->_callback;
-        if (cb != nullptr) {
-            cb(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
+        {
+            std::lock_guard<std::recursive_mutex> lock(self->_callbackMutex);
+            if (self->_callback != nullptr) {
+                self->_callback(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
+            }
         }
         NSString *typeString = [NSString stringWithUTF8String:typeCopy.c_str()] ?: @"";
         NSString *payloadString = [NSString stringWithUTF8String:payloadCopy.c_str()] ?: @"";
-        [[StashNativeCard sharedInstance] deliverEventType:typeString payload:payloadString];
+        [[StashNative sharedInstance] deliverEventType:typeString payload:payloadString];
     });
 }
 
@@ -239,8 +252,8 @@ static std::string StashTelemetryText(NSString *value) {
     [controller addUserScript:sdkScript];
     configuration.userContentController = controller;
 
-    WKWebView *webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, stash::desktop::kCardDefaultWidth,
-                                                                     stash::desktop::kCardDefaultHeight)
+    WKWebView *webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, stash::desktop::kDefaultContentWidth,
+                                                                     stash::desktop::kDefaultContentHeight)
                                             configuration:configuration];
     webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     return webView;
@@ -329,7 +342,7 @@ static std::string StashTelemetryText(NSString *value) {
     BOOL systemDark = [StashDesktopCore systemPrefersDark];
     _sessionId++;
     _session = std::make_unique<Session>(*_host, config, systemDark);
-    uint32_t cardArgb = stash::desktop::theme::cardBackgroundArgb(config.backgroundColor, systemDark);
+    uint32_t cardArgb = stash::desktop::theme::cardBackgroundArgb(_session->themeIsDark());
     std::string themed = _session->themedUrl(url.UTF8String ?: "");
 
     WKWebView *webView = [self takeWebView];
@@ -347,13 +360,13 @@ static std::string StashTelemetryText(NSString *value) {
     if (config.presentation == Presentation::Attached) {
         NSWindow *host = [self findHostWindow];
         if (host) {
-            presented = [_presenter presentWebView:webView hostWindow:host config:config cardColorArgb:cardArgb];
+            presented = [_presenter presentWebView:webView hostWindow:host config:_session->config() cardColorArgb:cardArgb];
         } else {
             STASH_DESKTOP_LOG(@"StashNativeDesktop: no host window, presenting in a standalone window");
         }
     }
     if (!presented) {
-        [_presenter presentWebView:webView standaloneWithConfig:config cardColorArgb:cardArgb];
+        [_presenter presentWebView:webView standaloneWithConfig:_session->config() cardColorArgb:cardArgb];
     }
     [self refreshStateMirrors];
 
@@ -363,7 +376,7 @@ static std::string StashTelemetryText(NSString *value) {
         _session->handleNetworkError();
         return;
     }
-    [_presenter updateTrustHeaderForURL:nsurl];
+    [_presenter pageURLChanged:nsurl];
     [_loadDelegate startLoadingURL:nsurl inWebView:webView allowFileUrls:config.allowFileUrls];
 }
 
@@ -462,8 +475,7 @@ static std::string StashTelemetryText(NSString *value) {
     [self closeSurface];
     _prewarmedWebView = nil;
     _prewarmNavigation = nil;
-    _callback = nullptr;
-    _callbackUserData = nullptr;
+    [self setEventCallback:nullptr userData:nullptr];
     [self refreshStateMirrors];
 }
 

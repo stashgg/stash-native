@@ -1,5 +1,6 @@
-// Background colour parsing and the light / dark decision: a custom backgroundColor's luminance
-// wins over the system appearance. Same algorithm as the mobile SDKs.
+// Light or dark follows the system appearance, as on mobile 3.x (which removed the custom
+// background colour). The card colour behind the page and the backdrop dim are the same on both
+// desktop OSes.
 #ifndef STASH_DESKTOP_THEME_H
 #define STASH_DESKTOP_THEME_H
 
@@ -15,18 +16,8 @@ const uint32_t kLightBackgroundArgb = 0xFFFFFFFF;
 // Backdrop dim, 40% black on every mode and OS.
 const double kOverlayDimAlpha = 0.4;
 
-// #RGB, #RRGGBB, #AARRGGBB (leading '#' optional, case-insensitive, trimmed) -> ARGB.
-// #RGB and #RRGGBB are opaque; #AARRGGBB keeps its alpha. False when invalid.
-bool parseHexColor(const std::string &hex, uint32_t &argbOut);
-
-// Relative luminance (sRGB linearised) below 0.5. Alpha is ignored.
-bool isDarkColor(uint32_t argb);
-
-// The colour behind the checkout: the custom colour when valid, else the system default.
-uint32_t cardBackgroundArgb(const std::string &backgroundColor, bool systemPrefersDark);
-
-// Dark vs light for theme= and the web content: custom colour luminance if valid, else system.
-bool effectiveThemeIsDark(const std::string &backgroundColor, bool systemPrefersDark);
+// The colour behind the checkout while it loads and around its edges.
+uint32_t cardBackgroundArgb(bool dark);
 
 // "#RRGGBB" (upper case), alpha dropped.
 std::string cssHex(uint32_t argb);

@@ -6,7 +6,7 @@
 //
 
 #import <XCTest/XCTest.h>
-#import "StashNativeCard.h"
+#import "StashNative.h"
 #import "StashNativeCardPrivate.h"
 
 #include <algorithm>
@@ -31,51 +31,73 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
     gEventTypes.push_back(gLastEventType);
 }
 
+// Stands in for a game's view (a Metal view takes key events as first responder).
+@interface StashFocusableView : NSView
+@end
+
+@implementation StashFocusableView
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+@end
+
 @interface StashNativeDesktopTests : XCTestCase
 @end
 
 @implementation StashNativeDesktopTests
 
 - (void)testSdkVersionMatchesAbiVersion {
-    XCTAssertEqualObjects([StashNativeCard sdkVersion], @STASH_NATIVE_DESKTOP_VERSION);
+    XCTAssertEqualObjects([StashNative getVersion], @STASH_NATIVE_DESKTOP_VERSION);
     XCTAssertEqual(strcmp(StashNativeDesktop_GetVersion(), STASH_NATIVE_DESKTOP_VERSION), 0);
-    XCTAssertTrue([[StashNativeCard sdkVersion] containsString:@"."]);
+    XCTAssertTrue([[StashNative getVersion] containsString:@"."]);
 }
 
 - (void)testSharedInstanceReturnsSameObject {
-    XCTAssertTrue([StashNativeCard sharedInstance] == [StashNativeCard sharedInstance]);
+    XCTAssertTrue([StashNative sharedInstance] == [StashNative sharedInstance]);
 }
 
+// The iOS defaults.
 - (void)testCardConfigDefaults {
     StashNativeCardConfig *cfg = [[StashNativeCardConfig alloc] init];
-    XCTAssertTrue(cfg.autoClose);
-    XCTAssertNil(cfg.backgroundColor);
+    XCTAssertEqual(cfg.preferredContentWidth, 400);
+    XCTAssertEqual(cfg.preferredContentHeight, 560);
+    XCTAssertEqual(cfg.maximumContentHeight, 720);
+    XCTAssertEqual(cfg.edgeMargin, 16);
     XCTAssertTrue(cfg.allowDismiss);
-    XCTAssertEqual(cfg.presentation, StashNativeCardPresentationAttached);
-    XCTAssertEqual(cfg.width, 0);
-    XCTAssertEqual(cfg.height, 0);
+    XCTAssertTrue(cfg.autoClose);
+    XCTAssertEqual(cfg.presentation, StashNativePresentationAttached);
 }
 
-- (void)testCardConfigMapsDesktopFields {
+// Copied and normalized at the opening boundary: invalid values take the defaults.
+- (void)testCardConfigIsCopiedAndNormalized {
     StashNativeCardConfig *cfg = [[StashNativeCardConfig alloc] init];
+    cfg.preferredContentWidth = 480;
+    cfg.maximumContentHeight = 0;
     cfg.allowDismiss = NO;
-    cfg.presentation = StashNativeCardPresentationWindow;
-    cfg.width = 640;
-    cfg.height = 700;
+    cfg.presentation = StashNativePresentationWindow;
+    StashNativeCardConfig *copy = [cfg copy];
+    XCTAssertEqual(copy.preferredContentWidth, 480);
+    XCTAssertEqual(copy.presentation, StashNativePresentationWindow);
     stash::desktop::SurfaceConfig c = StashSurfaceConfigFromCardConfig(cfg);
+    XCTAssertEqual(c.preferredContentWidth, 480);
+    XCTAssertEqual(c.maximumContentHeight, 0);
     XCTAssertFalse(c.allowDismiss);
     XCTAssertTrue(c.presentation == stash::desktop::Presentation::Window);
-    XCTAssertEqual(c.width, 640);
-    XCTAssertEqual(c.height, 700);
-    cfg.width = NAN;
-    cfg.height = -3;
+    cfg.preferredContentWidth = NAN;
+    cfg.preferredContentHeight = -3;
+    cfg.maximumContentHeight = -1;
+    cfg.edgeMargin = INFINITY;
     c = StashSurfaceConfigFromCardConfig(cfg);
-    XCTAssertEqual(c.width, 0);
-    XCTAssertEqual(c.height, 0);
+    XCTAssertEqual(c.preferredContentWidth, 400);
+    XCTAssertEqual(c.preferredContentHeight, 560);
+    XCTAssertEqual(c.maximumContentHeight, 720);
+    XCTAssertEqual(c.edgeMargin, 16);
+    c = StashSurfaceConfigFromCardConfig(nil);
+    XCTAssertEqual(c.preferredContentHeight, 560);
 }
 
 - (void)testInitialStateNotPresentedNotProcessing {
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     XCTAssertFalse(card.isCurrentlyPresented);
     XCTAssertFalse(card.isPurchaseProcessing);
     XCTAssertEqual(StashNativeDesktop_IsCurrentlyPresented(), 0);
@@ -83,7 +105,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
 }
 
 - (void)testEmptyUrlsDoNotCrashOrPresent {
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     [card openCardWithURL:@"" config:nil];
     [card openBrowserWithURL:@""];
     StashNativeDesktop_OpenCard("", "{}");
@@ -92,7 +114,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
 }
 
 - (void)testResetAndDismissWithoutPresentationAreSafe {
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     [card dismiss];
     [card resetPresentationState];
     StashNativeDesktop_Dismiss();
@@ -101,10 +123,10 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
 }
 
 - (void)testInspectableFlagRoundTrip {
-    [StashNativeCard setInspectableWebViewsEnabled:YES];
-    XCTAssertTrue([StashNativeCard isInspectableWebViewsEnabled]);
+    [StashNative setInspectableWebViewsEnabled:YES];
+    XCTAssertTrue([StashNative isInspectableWebViewsEnabled]);
     StashNativeDesktop_SetInspectableWebViewsEnabled(0);
-    XCTAssertFalse([StashNativeCard isInspectableWebViewsEnabled]);
+    XCTAssertFalse([StashNative isInspectableWebViewsEnabled]);
 }
 
 - (void)testWebKitScriptUsesMessageHandlers {
@@ -122,7 +144,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
     [card openCardWithURL:@"data:text/html,<p>stash</p>" config:nil];
     XCTAssertTrue(card.isCurrentlyPresented);
@@ -153,7 +175,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
     gLastEventType.clear();
     gLastEventPayload.clear();
@@ -177,53 +199,29 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
     [window close];
 }
 
-// Off the main thread, SetEventCallback and Shutdown each return only after the main queue
-// applied them. For each call a marker block is queued on the main queue first, while the main
-// thread is deliberately not running its loop; the call must not return before that marker ran,
-// which an asynchronous dispatch would.
-- (void)testOffMainCallbackAndShutdownAreSynchronousBarriers {
-    auto marker1 = std::make_shared<std::atomic<bool>>(false);
-    auto marker2 = std::make_shared<std::atomic<bool>>(false);
-    auto sawMarkerOnSet = std::make_shared<std::atomic<bool>>(false);
-    auto sawMarkerOnShutdown = std::make_shared<std::atomic<bool>>(false);
-    auto phase2 = std::make_shared<std::atomic<bool>>(false);
-    auto mainPaused = std::make_shared<std::atomic<bool>>(false);
-    auto done = std::make_shared<std::atomic<bool>>(false);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        marker1->store(true);
-    });
+// Off the main thread, SetEventCallback and Shutdown take effect on the calling thread: they
+// return while the main thread is busy (a main thread waiting for the caller would otherwise
+// deadlock), and an event already queued on the main queue never reaches the cleared callback.
+- (void)testOffMainCallbackChangesDoNotWaitForTheMainThread {
+    StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+    gEventTypes.clear();
+    auto returned = std::make_shared<std::atomic<bool>>(false);
+    // Queued before the callback is cleared; delivered only when the main thread runs again.
+    [[StashDesktopCore sharedInstance] dispatchEventType:STASH_NATIVE_DESKTOP_EVENT_PAYMENT_FAILURE payload:""];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
-        sawMarkerOnSet->store(marker1->load());
-        phase2->store(true);
-        while (!mainPaused->load()) {
-            usleep(1000);
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            marker2->store(true);
-        });
+        StashNativeDesktop_SetEventCallback(nullptr, nullptr);
         StashNativeDesktop_Shutdown();
-        sawMarkerOnShutdown->store(marker2->load());
-        done->store(true);
+        returned->store(true);
     });
-    usleep(200000);
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
-    while (!phase2->load() && [deadline timeIntervalSinceNow] > 0) {
-        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    // The main thread does not run its loop here: both calls must return anyway.
+    for (int i = 0; i < 300 && !returned->load(); i++) {
+        usleep(10000);
     }
-    mainPaused->store(true);
-    usleep(200000);
-    while (!done->load() && [deadline timeIntervalSinceNow] > 0) {
-        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    }
-    XCTAssertTrue(done->load());
-    XCTAssertTrue(sawMarkerOnSet->load());
-    XCTAssertTrue(sawMarkerOnShutdown->load());
-    StashNativeDesktop_SetEventCallback(nullptr, nullptr);
+    XCTAssertTrue(returned->load());
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    XCTAssertTrue(gEventTypes.empty());
 }
 
-// Opening right after prewarm: the placeholder's queued completion must not consume the
-// one-shot pageLoaded. Exactly one pageLoaded, after the checkout's navigation event.
 - (void)testPrewarmThenImmediateOpenReportsOnePageLoaded {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 700)
@@ -231,7 +229,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
     gEventTypes.clear();
     StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
@@ -265,7 +263,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
     gEventTypes.clear();
     StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
@@ -296,7 +294,7 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     card.hostWindow = window;
     gEventTypes.clear();
     gLastEventPayload.clear();
@@ -329,8 +327,76 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
     [window close];
 }
 
+static NSWindow *StashTestHostWindow(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 700)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+static NSString *StashTestPage(NSString *html) {
+    return [@"data:text/html," stringByAppendingString:
+        [html stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet]];
+}
+
+static void StashRunLoop(NSTimeInterval seconds) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+// expand() and collapse() resize the card between the resting and the expanded height, keeping
+// the same webview. A 900 x 700 host leaves 668 of height after the 16 margins: 400 x 560 resting,
+// 668 expanded.
+- (void)testExpandAndCollapseResizeTheCard {
+    NSWindow *window = StashTestHostWindow();
+    StashNative *card = [StashNative sharedInstance];
+    card.hostWindow = window;
+    [card openCardWithURL:StashTestPage(@"<script>window.stash_sdk.expand();"
+                                        @"setTimeout(function(){window.stash_sdk.collapse();},1000);</script>")
+                   config:nil];
+    WKWebView *webView = [StashDesktopCore sharedInstance].liveWebView;
+    XCTAssertEqual(webView.frame.size.width, 400);
+    XCTAssertEqual(webView.frame.size.height, 560);
+    StashRunLoop(0.8);
+    XCTAssertEqual([StashDesktopCore sharedInstance].liveWebView, webView);
+    XCTAssertEqual(webView.frame.size.width, 400);
+    XCTAssertEqual(webView.frame.size.height, 668);
+    StashRunLoop(0.9);
+    XCTAssertEqual(webView.frame.size.height, 560);
+    [card resetPresentationState];
+    card.hostWindow = nil;
+    [window close];
+}
+
+// The card gives keyboard focus back to what had it in the game window: the game's own view, or
+// a text field the player was typing in.
+- (void)testKeyboardFocusReturnsToTheGame {
+    NSWindow *window = StashTestHostWindow();
+    StashFocusableView *game = [[StashFocusableView alloc] initWithFrame:NSMakeRect(0, 0, 900, 700)];
+    [window.contentView addSubview:game];
+    [window makeFirstResponder:game];
+    StashNative *card = [StashNative sharedInstance];
+    card.hostWindow = window;
+    [card openCardWithURL:@"data:text/html,<p>stash</p>" config:nil];
+    XCTAssertNotEqual(window.firstResponder, game);
+    [card dismiss];
+    XCTAssertEqual(window.firstResponder, game);
+
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 100, 24)];
+    [window.contentView addSubview:field];
+    [window makeFirstResponder:field];
+    [card openCardWithURL:@"data:text/html,<p>stash</p>" config:nil];
+    [card dismiss];
+    NSResponder *editing = window.firstResponder;
+    XCTAssertTrue(editing == field || ([editing isKindOfClass:[NSTextView class]] && ((NSTextView *)editing).delegate == (id)field));
+    card.hostWindow = nil;
+    [window close];
+}
+
 - (void)testShutdownClearsState {
-    StashNativeCard *card = [StashNativeCard sharedInstance];
+    StashNative *card = [StashNative sharedInstance];
     [card prewarm];
     [card shutdown];
     StashNativeDesktop_Prewarm();
