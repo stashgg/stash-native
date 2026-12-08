@@ -9,6 +9,8 @@ add_executable(StashNativeDesktopSample
     src/StashHmac.cpp
     src/LinkGenerator.cpp
     src/ProofRunner.cpp
+    src/Sample.rc
+    src/Sample.manifest
     ../../shared/StashDesktopJson.cpp
     ../../shared/StashDesktopUrl.cpp
 )

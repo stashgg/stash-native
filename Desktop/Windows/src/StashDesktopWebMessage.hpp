@@ -14,6 +14,11 @@ namespace win {
 // unwrapped one level. False when there is no type.
 bool parseWebMessage(const std::string &json, std::string &typeOut, std::string &payloadOut);
 
+// The answer to getTelemetry(): {"type":"stashTelemetryReply","id":<id>,"json":"<snapshot>"}, or
+// with "json":null when there is no snapshot (the page's promise then rejects). The id comes from
+// the page, so anything but a plain non-negative integer becomes 0.
+std::string telemetryReplyMessage(const std::string &idRaw, const std::string *snapshotJson);
+
 // %LOCALAPPDATA%\Stash\<executable name, lower-cased>-<hash of the executable path>\WebView2: one
 // WebView2 profile per installed game, so same-named executables of different titles never share one.
 std::wstring userDataFolderFor(const std::wstring &localAppData, const std::wstring &executablePath);

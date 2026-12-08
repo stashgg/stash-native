@@ -262,7 +262,11 @@ HWND Core::findHostWindow() {
     return data.best;
 }
 
-void Core::open(const std::string &url, const SurfaceConfig &config) {
+void Core::applyExpanded(bool expanded) {
+    presenter_->setExpanded(expanded);
+}
+
+void Core::open(const std::string &url, const SurfaceConfig &requested) {
     if (url.empty()) {
         debugLog("open ignored, empty URL");
         return;
@@ -282,8 +286,10 @@ void Core::open(const std::string &url, const SurfaceConfig &config) {
 
     bool systemDark = systemPrefersDark();
     sessionId_++;
-    session_ = std::make_unique<Session>(*this, config, systemDark);
-    uint32_t cardArgb = theme::cardBackgroundArgb(config.backgroundColor, systemDark);
+    session_ = std::make_unique<Session>(*this, requested, systemDark);
+    // The session holds the normalized copy, taken at this opening boundary.
+    const SurfaceConfig &config = session_->config();
+    uint32_t cardArgb = theme::cardBackgroundArgb(session_->themeIsDark());
     std::string themed = session_->themedUrl(url);
     bool dark = session_->themeIsDark();
 
@@ -296,8 +302,11 @@ void Core::open(const std::string &url, const SurfaceConfig &config) {
             debugLog("no host window, presenting in a standalone window");
         }
     }
-    if (!attached) {
-        presenter_->presentStandalone(config, cardArgb);
+    if (!attached && !presenter_->presentStandalone(config, cardArgb)) {
+        emitEvent(STASH_NATIVE_DESKTOP_EVENT_ERROR, "checkout window could not be created");
+        session_->handleNetworkError();
+        refreshStateMirrors();
+        return;
     }
     refreshStateMirrors();
 

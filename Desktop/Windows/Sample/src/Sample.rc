@@ -1,0 +1,36 @@
+// Version resource of the Windows sample: its identity (com.stash.native, also the
+// process's AppUserModelID) and the SDK version it ships with, as the mobile samples report it.
+#include <winver.h>
+
+#include "StashNativeDesktopVersion.h"
+
+#define STASH_SAMPLE_VERSION_NUMBERS \
+    STASH_NATIVE_DESKTOP_VERSION_MAJOR, STASH_NATIVE_DESKTOP_VERSION_MINOR, STASH_NATIVE_DESKTOP_VERSION_PATCH, 0
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION STASH_SAMPLE_VERSION_NUMBERS
+PRODUCTVERSION STASH_SAMPLE_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Stash"
+            VALUE "FileDescription", "Stash Native Desktop sample"
+            VALUE "FileVersion", STASH_NATIVE_DESKTOP_VERSION
+            VALUE "InternalName", "com.stash.native"
+            VALUE "OriginalFilename", "StashNativeDesktopSample.exe"
+            VALUE "ProductName", "Stash Native Desktop"
+            VALUE "ProductVersion", STASH_NATIVE_DESKTOP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

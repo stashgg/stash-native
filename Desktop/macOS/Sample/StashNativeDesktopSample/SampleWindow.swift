@@ -9,7 +9,7 @@
 import AppKit
 import StashNativeDesktop
 
-final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate {
+final class SampleWindow: NSWindow, StashNativeDelegate, NSTextFieldDelegate {
     private let appIdField = NSTextField()
     private let secretField = NSSecureTextField()
     private let environmentPopup = NSPopUpButton()
@@ -18,9 +18,10 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
     private let allowDismissCheck = NSButton(checkboxWithTitle: "allowDismiss", target: nil, action: nil)
     private let windowCheck = NSButton(checkboxWithTitle: "Window presentation", target: nil, action: nil)
     private let inspectableCheck = NSButton(checkboxWithTitle: "Inspectable webview", target: nil, action: nil)
-    private let backgroundField = NSTextField()
     private let widthField = NSTextField()
     private let heightField = NSTextField()
+    private let maximumField = NSTextField()
+    private let marginField = NSTextField()
     private let statusLabel = NSTextField(labelWithString: "Ready")
     private let logView = NSTextView()
 
@@ -28,11 +29,11 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
         super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
                    backing: .buffered, defer: false)
-        title = "Stash Native Desktop Sample \(StashNativeCard.sdkVersion())"
+        title = "Stash Native Desktop Sample \(StashNative.getVersion())"
         minSize = NSSize(width: 560, height: 600)
         center()
         buildContent()
-        StashNativeCard.sharedInstance().delegate = self
+        StashNative.sharedInstance().delegate = self
         EventLog.shared.onEvent = { [weak self] entry in
             self?.appendLog("event \(entry.summary)")
         }
@@ -60,7 +61,7 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
         appIdField.placeholderString = "App ID"
         appIdField.stringValue = SampleSettings.appId
         appIdField.delegate = self
-        secretField.placeholderString = "Ingress secret (as issued by Studio)"
+        secretField.placeholderString = "Ingress secret (base64, as the mobile samples store it)"
         secretField.stringValue = SampleSettings.ingressSecret
         secretField.delegate = self
         for env in StashEnvironment.allCases {
@@ -72,9 +73,11 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
         urlField.placeholderString = "https://checkout.stash.gg/pay/..."
         urlField.stringValue = SampleSettings.lastUrl
         urlField.delegate = self
-        backgroundField.placeholderString = "#1e1e1e (optional)"
-        widthField.placeholderString = "default 480"
-        heightField.placeholderString = "default 720"
+        // The mobile card's config, with its defaults as placeholders.
+        widthField.placeholderString = "default 400"
+        heightField.placeholderString = "default 560"
+        maximumField.placeholderString = "default 720, 0 = all"
+        marginField.placeholderString = "default 16"
         autoCloseCheck.state = .on
         allowDismissCheck.state = .on
         inspectableCheck.target = self
@@ -116,8 +119,8 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
                            button("Validation Matrix", #selector(openMatrixPage)),
                            button("Clear Log", #selector(clearLog))]),
             horizontalRow([autoCloseCheck, allowDismissCheck, windowCheck, inspectableCheck]),
-            labeled("Background", backgroundField),
             horizontalRow([labeled("Width", widthField), labeled("Height", heightField)]),
+            horizontalRow([labeled("Maximum height", maximumField), labeled("Edge margin", marginField)]),
             statusLabel,
             scroll
         ])
@@ -155,22 +158,20 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
     }
 
     @objc private func inspectableChanged() {
-        StashNativeCard.setInspectableWebViewsEnabled(inspectableCheck.state == .on)
+        StashNative.setInspectableWebViewsEnabled(inspectableCheck.state == .on)
     }
 
     private var configJSON: String {
         var fields = ["\"autoClose\":\(autoCloseCheck.state == .on)",
                       "\"allowDismiss\":\(allowDismissCheck.state == .on)",
                       "\"presentation\":\"\(windowCheck.state == .on ? "window" : "attached")\""]
-        let background = backgroundField.stringValue.trimmingCharacters(in: .whitespaces)
-        if !background.isEmpty {
-            fields.append("\"backgroundColor\":\"\(background)\"")
-        }
-        if let width = Double(widthField.stringValue), width.isFinite, width > 0 {
-            fields.append("\"width\":\(width)")
-        }
-        if let height = Double(heightField.stringValue), height.isFinite, height > 0 {
-            fields.append("\"height\":\(height)")
+        // Empty fields are left out, so the SDK's defaults apply; the SDK normalizes the rest.
+        let sizes = [("preferredContentWidth", widthField), ("preferredContentHeight", heightField),
+                     ("maximumContentHeight", maximumField), ("edgeMargin", marginField)]
+        for (key, field) in sizes {
+            if let value = Double(field.stringValue.trimmingCharacters(in: .whitespaces)), value.isFinite {
+                fields.append("\"\(key)\":\(value)")
+            }
         }
         return "{" + fields.joined(separator: ",") + "}"
     }
@@ -198,27 +199,27 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
 
     @objc private func openCard() {
         appendLog("openCard \(configJSON)")
-        StashNativeCard.sharedInstance().openCard(withURL: urlField.stringValue, configJSON: configJSON)
+        StashNative.sharedInstance().openCard(withURL: urlField.stringValue, configJSON: configJSON)
     }
 
     @objc private func openBrowser() {
-        StashNativeCard.sharedInstance().openBrowser(withURL: urlField.stringValue)
+        StashNative.sharedInstance().openBrowser(withURL: urlField.stringValue)
     }
 
     @objc private func openHostedPage() {
         let url = "https://test.stashpreview.com/"
         appendLog("openCard \(url)")
-        StashNativeCard.sharedInstance().openCard(withURL: url, configJSON: configJSON)
+        StashNative.sharedInstance().openCard(withURL: url, configJSON: configJSON)
     }
 
     @objc private func openMatrixPage() {
         let url = ProofRunner.testPageUrl("stash_validation_matrix.html") + "?auto=1"
         appendLog("openCard stash_validation_matrix.html?auto=1")
-        StashNativeCard.sharedInstance().openCard(withURL: url, configJSON: localConfigJSON())
+        StashNative.sharedInstance().openCard(withURL: url, configJSON: localConfigJSON())
     }
 
     @objc private func dismissCard() {
-        StashNativeCard.sharedInstance().dismiss()
+        StashNative.sharedInstance().dismiss()
     }
 
     @objc private func clearLog() {
@@ -235,33 +236,29 @@ final class SampleWindow: NSWindow, StashNativeCardDelegate, NSTextFieldDelegate
         logView.scrollToEndOfDocument(nil)
     }
 
-    // MARK: - StashNativeCardDelegate
+    // MARK: - StashNativeDelegate
 
-    func stashNativeCardDidCompletePayment(withOrder order: String?) {
+    func stashNativeDidCompletePayment(withOrder order: String?) {
         setStatus("Payment success: \(order ?? "(no order)")")
     }
 
-    func stashNativeCardDidFailPayment() {
+    func stashNativeDidFailPayment() {
         setStatus("Payment failed")
     }
 
-    func stashNativeCardDidDismiss() {
+    func stashNativeDidDismissCard() {
         setStatus("Dismissed")
     }
 
-    func stashNativeCardDidReceiveOpt(in optinType: String) {
-        setStatus("Opt-in: \(optinType)")
-    }
-
-    func stashNativeCardDidLoadPage(_ loadTimeMs: Double) {
+    func stashNativeDidLoadPage(_ loadTimeMs: Double) {
         setStatus("Page loaded in \(Int(loadTimeMs)) ms")
     }
 
-    func stashNativeCardDidEncounterNetworkError() {
+    func stashNativeDidEncounterNetworkError() {
         setStatus("Network error")
     }
 
-    func stashNativeCardDidRequestExternalPayment(with url: String) {
+    func stashNativeDidRequestExternalPayment(with url: String) {
         // The URL can carry session parameters: the status names the origin only.
         setStatus("External payment: \(EventLog.Entry.origin(of: url))")
     }

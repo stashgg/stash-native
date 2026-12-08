@@ -8,6 +8,10 @@
 
 #import "StashNativeCardPrivate.h"
 
+#include <sys/sysctl.h>
+
+#include <mutex>
+
 #include "StashDesktopTheme.h"
 #include "StashDesktopUrl.h"
 #include "StashSdkScript.h"
@@ -16,12 +20,13 @@ using stash::desktop::Presentation;
 using stash::desktop::Session;
 using stash::desktop::SessionHost;
 using stash::desktop::SurfaceConfig;
+using stash::desktop::TelemetryFacts;
 
 static NSArray<NSString *> *StashMessageNames(void) {
     return @[
-        @STASH_SDK_MSG_PAYMENT_SUCCESS, @STASH_SDK_MSG_PAYMENT_FAILURE, @STASH_SDK_MSG_PURCHASE_PROCESSING,
-        @STASH_SDK_MSG_PROCESSING_COMPLETED, @STASH_SDK_MSG_OPTIN, @STASH_SDK_MSG_EXPAND, @STASH_SDK_MSG_COLLAPSE,
-        @STASH_SDK_MSG_EXTERNAL_PAYMENT, @STASH_SDK_MSG_OPEN_LINK, @STASH_SDK_MSG_WINDOW_CLOSE
+        @STASH_SDK_MSG_PAYMENT_SUCCESS, @STASH_SDK_MSG_PAYMENT_FAILURE, @STASH_SDK_MSG_LOCK, @STASH_SDK_MSG_UNLOCK,
+        @STASH_SDK_MSG_EXPAND, @STASH_SDK_MSG_COLLAPSE, @STASH_SDK_MSG_EXTERNAL_PAYMENT, @STASH_SDK_MSG_OPEN_LINK,
+        @STASH_SDK_MSG_TRIGGER_HAPTIC, @STASH_SDK_MSG_WINDOW_CLOSE
     ];
 }
 
@@ -43,6 +48,10 @@ public:
         if (nsurl) {
             [[NSWorkspace sharedWorkspace] openURL:nsurl];
         }
+    }
+
+    void applyExpanded(bool expanded) override {
+        [core_.presenter setExpanded:expanded animated:YES];
     }
 
     void openDeeplinkExternally(const std::string &url) override {
@@ -73,8 +82,15 @@ private:
     WKNavigation *_prewarmNavigation;
     std::atomic<bool> _presentedMirror;
     std::atomic<bool> _processingMirror;
+    // Guards the C callback. Delivery invokes it under the lock, so clearing it from another
+    // thread returns only once no call is in flight, without waiting for the main queue. Recursive:
+    // a callback may set the callback again.
+    std::recursive_mutex _callbackMutex;
     StashNativeDesktopEventCallback _callback;
     void *_callbackUserData;
+    uint64_t _callbackGeneration;
+    std::atomic<uint64_t> _shutdownRequested;
+    uint64_t _shutdownCompleted;
 }
 
 + (instancetype)sharedInstance {
@@ -94,6 +110,7 @@ private:
         _messageProxy = [[StashDesktopMessageProxy alloc] initWithCore:self];
         _presentedMirror = false;
         _processingMirror = false;
+        _shutdownRequested.store(0);
     }
     return self;
 }
@@ -142,6 +159,8 @@ private:
 }
 
 - (void)setEventCallback:(StashNativeDesktopEventCallback)callback userData:(void *)userData {
+    std::lock_guard<std::recursive_mutex> lock(_callbackMutex);
+    ++_callbackGeneration;
     _callback = callback;
     _callbackUserData = userData;
 }
@@ -156,15 +175,72 @@ private:
     std::string payloadCopy = payload;
     // Type and size only: payloads carry checkout URLs and order data, which never belong in logs.
     STASH_DESKTOP_LOG(@"StashNativeDesktop: event %s (%zu bytes)", type.c_str(), payload.size());
+    uint64_t generation;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_callbackMutex);
+        generation = _callbackGeneration;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
-        StashNativeDesktopEventCallback cb = self->_callback;
-        if (cb != nullptr) {
-            cb(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
+        {
+            std::lock_guard<std::recursive_mutex> lock(self->_callbackMutex);
+            if (self->_callbackGeneration == generation && self->_callback != nullptr) {
+                self->_callback(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
+            }
         }
         NSString *typeString = [NSString stringWithUTF8String:typeCopy.c_str()] ?: @"";
         NSString *payloadString = [NSString stringWithUTF8String:payloadCopy.c_str()] ?: @"";
-        [[StashNativeCard sharedInstance] deliverEventType:typeString payload:payloadString];
+        [[StashNative sharedInstance] deliverEventType:typeString payload:payloadString];
     });
+}
+
+#pragma mark - Telemetry
+
+static std::string StashTelemetryText(NSString *value) {
+    return value.length ? std::string(value.UTF8String ?: "") : std::string();
+}
+
+- (nullable NSString *)telemetryJSONFromWebView:(WKWebView *)webView {
+    Session *session = _session.get();
+    if (!session || !webView || webView != _liveWebView || session->isFinished()) {
+        return nil;
+    }
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    TelemetryFacts facts;
+    facts.platform = "macos";
+    facts.manufacturer = "Apple";
+    char model[256] = {0};
+    size_t length = sizeof(model) - 1;
+    if (sysctlbyname("hw.model", model, &length, NULL, 0) == 0) {
+        facts.model = model;
+    }
+    facts.memoryBytes = process.physicalMemory ? (int64_t)process.physicalMemory : -1;
+    NSOperatingSystemVersion os = process.operatingSystemVersion;
+    facts.osVersion = StashTelemetryText([NSString stringWithFormat:@"%ld.%ld.%ld", (long)os.majorVersion,
+                                                                    (long)os.minorVersion, (long)os.patchVersion]);
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    facts.appId = StashTelemetryText(NSBundle.mainBundle.bundleIdentifier);
+    facts.appVersion = StashTelemetryText(info[@"CFBundleShortVersionString"]);
+    facts.appBuild = StashTelemetryText(info[@"CFBundleVersion"]);
+    facts.webViewEngine = "webkit";
+    facts.webViewVersion = StashTelemetryText([NSBundle bundleForClass:WKWebView.class].infoDictionary[@"CFBundleVersion"]);
+    NSView *content = webView.window.contentView;
+    if (content) {
+        facts.windowWidth = content.bounds.size.width;
+        facts.windowHeight = content.bounds.size.height;
+    }
+    facts.cardWidth = webView.bounds.size.width;
+    facts.cardHeight = webView.bounds.size.height;
+    if (@available(macOS 12.0, *)) {
+        facts.lowPowerMode = process.lowPowerModeEnabled ? 1 : 0;
+    }
+    switch (process.thermalState) {
+        case NSProcessInfoThermalStateNominal: facts.thermalState = "nominal"; break;
+        case NSProcessInfoThermalStateFair: facts.thermalState = "fair"; break;
+        case NSProcessInfoThermalStateSerious: facts.thermalState = "serious"; break;
+        case NSProcessInfoThermalStateCritical: facts.thermalState = "critical"; break;
+    }
+    std::string json = session->telemetryJson(facts);
+    return [[NSString alloc] initWithBytes:json.data() length:json.size() encoding:NSUTF8StringEncoding];
 }
 
 #pragma mark - Web views
@@ -177,14 +253,17 @@ private:
     for (NSString *name in StashMessageNames()) {
         [controller addScriptMessageHandler:_messageProxy name:name];
     }
+    // getTelemetry() resolves with the handler's reply.
+    [controller addScriptMessageHandlerWithReply:_messageProxy contentWorld:WKContentWorld.pageWorld
+                                            name:@STASH_SDK_MSG_TELEMETRY];
     WKUserScript *sdkScript = [[WKUserScript alloc] initWithSource:@STASH_SDK_SCRIPT_WEBKIT
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES];
     [controller addUserScript:sdkScript];
     configuration.userContentController = controller;
 
-    WKWebView *webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, stash::desktop::kCardDefaultWidth,
-                                                                     stash::desktop::kCardDefaultHeight)
+    WKWebView *webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, stash::desktop::kDefaultContentWidth,
+                                                                     stash::desktop::kDefaultContentHeight)
                                             configuration:configuration];
     webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     return webView;
@@ -273,7 +352,7 @@ private:
     BOOL systemDark = [StashDesktopCore systemPrefersDark];
     _sessionId++;
     _session = std::make_unique<Session>(*_host, config, systemDark);
-    uint32_t cardArgb = stash::desktop::theme::cardBackgroundArgb(config.backgroundColor, systemDark);
+    uint32_t cardArgb = stash::desktop::theme::cardBackgroundArgb(_session->themeIsDark());
     std::string themed = _session->themedUrl(url.UTF8String ?: "");
 
     WKWebView *webView = [self takeWebView];
@@ -291,13 +370,13 @@ private:
     if (config.presentation == Presentation::Attached) {
         NSWindow *host = [self findHostWindow];
         if (host) {
-            presented = [_presenter presentWebView:webView hostWindow:host config:config cardColorArgb:cardArgb];
+            presented = [_presenter presentWebView:webView hostWindow:host config:_session->config() cardColorArgb:cardArgb];
         } else {
             STASH_DESKTOP_LOG(@"StashNativeDesktop: no host window, presenting in a standalone window");
         }
     }
     if (!presented) {
-        [_presenter presentWebView:webView standaloneWithConfig:config cardColorArgb:cardArgb];
+        [_presenter presentWebView:webView standaloneWithConfig:_session->config() cardColorArgb:cardArgb];
     }
     [self refreshStateMirrors];
 
@@ -307,7 +386,7 @@ private:
         _session->handleNetworkError();
         return;
     }
-    [_presenter updateTrustHeaderForURL:nsurl];
+    [_presenter pageURLChanged:nsurl];
     [_loadDelegate startLoadingURL:nsurl inWebView:webView allowFileUrls:config.allowFileUrls];
 }
 
@@ -398,7 +477,28 @@ private:
     });
 }
 
+- (uint64_t)requestShutdown {
+    [self setEventCallback:nullptr userData:nullptr];
+    return _shutdownRequested.fetch_add(1) + 1;
+}
+
+- (uint64_t)pendingShutdownToken {
+    return _shutdownRequested.load();
+}
+
+- (void)completeShutdownThrough:(uint64_t)token {
+    if (token <= _shutdownCompleted) {
+        return;
+    }
+    _shutdownCompleted = token;
+    [self shutdownResources];
+}
+
 - (void)shutdown {
+    [self completeShutdownThrough:[self requestShutdown]];
+}
+
+- (void)shutdownResources {
     if (_session) {
         _session->reset();
         _session.reset();
@@ -406,8 +506,6 @@ private:
     [self closeSurface];
     _prewarmedWebView = nil;
     _prewarmNavigation = nil;
-    _callback = nullptr;
-    _callbackUserData = nullptr;
     [self refreshStateMirrors];
 }
 

@@ -75,12 +75,13 @@ jobs:
           echo "SAMPLE=$bin/StashNativeDesktopSample" >> "$GITHUB_ENV"
 
       # local: the offline validation page's full bridge round trip, with a challenge iframe that
-      # tries to reach the host and must not. secure: file:// and http:// are refused.
+      # tries to reach the host and must not. sizes: the card's resting, expanded and collapsed
+      # sizes through getTelemetry(). secure: file:// and http:// are refused.
       - name: Proof runs
         working-directory: Desktop
         run: |
           set -o pipefail
-          for mode in local secure; do
+          for mode in local sizes secure; do
             "$SAMPLE" -stash-auto "$mode" 2>&1 | tee "proof-$mode.log" | grep STASH-PROOF
             grep -q "STASH-PROOF $mode: RESULT: PASS" "proof-$mode.log"
           done
@@ -125,11 +126,17 @@ jobs:
         env:
           STASH_NATIVE_DESKTOP_LOG: stderr
         run: |
-          foreach ($mode in "local", "secure") {
+          foreach ($mode in "local", "sizes", "secure") {
             $lines = & .\StashNativeDesktopSample.exe -stash-auto $mode 2>&1 | ForEach-Object { "$_" }
             $lines
             if (-not ($lines -match "STASH-PROOF ${mode}: RESULT: PASS")) { exit 1 }
           }
+
+      - name: Standalone window fits the work area
+        shell: pwsh
+        run: |
+          & Desktop/Windows/build/Release/StashNativeDesktopTests.exe --standalone-proof
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   windows-arm64:
     name: Desktop Windows host (ARM64 build)
