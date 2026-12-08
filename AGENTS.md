@@ -10,8 +10,8 @@ Put temporary scripts, screenshots, logs, build outputs, source snapshots, and a
 
 - iOS: Objective-C `StashNative` facade owns the active `StashCardSession`, which hosts checkout, the browser handoff, and the scanner. The card controller separates lifecycle/layout from its Keyboard, Gestures, and Presentation categories. Configs, Geometry, Theme, ViewUtils, Internal, and WebViewDelegates contain other focused implementation units; internal interfaces live in `StashNativePrivate.h`. The QR scanner is the separate `StashNativeCodeLink` target (the only code linking AVFoundation), found at runtime through the `StashNativeScannerSupport.h` contract; the core must stay free of camera references. Distribution uses SPM and one XCFramework per module.
 - Android: Java `StashNative` facade, internal `StashNativePlugin`, and same-process `StashCardActivity` hosting checkout or the scanner. `StashPresentationController` owns responsive layout and state; package-private support classes handle WebView, bridge, and browser concerns. The QR scanner is the separate `stashnative-codelink` module (CameraX, ZXing, camera permission), resolved by reflection through the `StashScannerContent` / `StashScannerHost` contract; the core AAR declares no camera permission. Distribution uses one AAR per module.
-- Desktop, when present: `Desktop/shared` contains the C++17 session, configuration, URL, theme, JSON, and JS bridge contract. The macOS host uses Objective-C++/AppKit/WKWebView with a Swift sample; Windows uses C++/Win32/WebView2 with a C++ sample. Both export `Desktop/include/StashNativeDesktop.h` through a bundle or DLL.
-- Desktop development currently lives on `desktop/*` branches, with the combined implementation on `desktop/integration`. Discover the actual files and resolve refs before treating desktop as absent or using a branch's documentation.
+- Desktop: `Desktop/shared` contains the C++17 session, configuration, URL, theme, JSON, and JS bridge contract. The macOS host uses Objective-C++/AppKit/WKWebView with a Swift sample; Windows uses C++/Win32/WebView2 with a C++ sample. Both export `Desktop/include/StashNativeDesktop.h` through a bundle or DLL.
+- Desktop lives on main under `Desktop/` and is not released yet: its API still follows the 2.x card naming (`StashNativeCard`) while it is brought to the 3.x contract, and its checks run in `.github/workflows/desktop.yml`, outside the mobile release's validation. Its docs are in `docs/architecture/desktop-*.md`, out of the site's navigation until it ships. The older `desktop/*` branches are history.
 - `window.stash_sdk` is the shared page contract; `docs/stash-sdk-js.md` describes it. Read documentation from the same revision as the implementation being examined.
 
 ## Compatibility requirements
@@ -79,7 +79,7 @@ When releasing, keep version declarations and artifacts aligned within that rele
 
 - iOS `+getVersion` in `StashNative.m` and relevant bundle metadata.
 - Android `SDK_VERSION` in `StashNative.java`.
-- Desktop `STASH_NATIVE_DESKTOP_VERSION` in `Desktop/include/StashNativeDesktopVersion.h`, when present.
+- Desktop `STASH_NATIVE_DESKTOP_VERSION` in `Desktop/include/StashNativeDesktopVersion.h`.
 - Changelog and release-workflow version gates.
 
 Different development branches may intentionally carry different release versions; a mixed-revision audit must say so.

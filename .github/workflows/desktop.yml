@@ -1,0 +1,158 @@
+name: Desktop
+
+# The desktop hosts (Desktop/): the shared contract, the macOS host and sample, the Windows host
+# and sample. A workflow of its own: release.yml reuses lint.yml to validate a mobile release, and
+# desktop checks must not gate that until desktop ships in a release.
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'Desktop/**'
+      - '.github/workflows/desktop.yml'
+      - '.swiftlint.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'Desktop/**'
+      - '.github/workflows/desktop.yml'
+      - '.swiftlint.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shared:
+    name: Desktop shared contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build and run the shared contract tests
+        run: |
+          cmake -S Desktop/shared -B Desktop/shared-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build Desktop/shared-build
+          ctest --test-dir Desktop/shared-build --output-on-failure --no-tests=error
+
+  macos:
+    name: Desktop macOS host and sample
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build the package with warnings as errors
+        working-directory: Desktop
+        run: swift build -Xcc -Werror
+
+      - name: Static analysis
+        run: |
+          set -e
+          for f in Desktop/macOS/Sources/StashNativeDesktop/*.mm Desktop/shared/*.cpp; do
+            clang++ --analyze -x objective-c++ -std=c++17 -fobjc-arc \
+              -DSTASH_NATIVE_DESKTOP_BUILDING \
+              -I Desktop/include -I Desktop/shared -I Desktop/macOS/Sources/StashNativeDesktop/include \
+              -Xanalyzer -analyzer-output=text -Werror "$f"
+          done
+
+      - name: Unit tests
+        working-directory: Desktop
+        run: swift test
+
+      - name: Build the bundle and verify its exports
+        run: Desktop/macOS/build_bundle.sh
+
+      # The product directory differs between toolchains (.build/apple, .build/out), so SwiftPM is
+      # asked for it.
+      - name: Build the sample (universal)
+        working-directory: Desktop
+        run: |
+          swift build -c release --arch arm64 --arch x86_64 --product StashNativeDesktopSample
+          bin="$(swift build -c release --arch arm64 --arch x86_64 --product StashNativeDesktopSample --show-bin-path)"
+          lipo -archs "$bin/StashNativeDesktopSample"
+          echo "SAMPLE=$bin/StashNativeDesktopSample" >> "$GITHUB_ENV"
+
+      # local: the offline validation page's full bridge round trip, with a challenge iframe that
+      # tries to reach the host and must not. secure: file:// and http:// are refused.
+      - name: Proof runs
+        working-directory: Desktop
+        run: |
+          set -o pipefail
+          for mode in local secure; do
+            "$SAMPLE" -stash-auto "$mode" 2>&1 | tee "proof-$mode.log" | grep STASH-PROOF
+            grep -q "STASH-PROOF $mode: RESULT: PASS" "proof-$mode.log"
+          done
+
+      - name: SwiftLint on the sample
+        run: |
+          brew install swiftlint
+          swiftlint lint Desktop/macOS/Sample/StashNativeDesktopSample --strict --config .swiftlint.yml
+
+  windows:
+    name: Desktop Windows host and sample (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The runner image's Visual Studio changes over time (windows-latest moved from 2022 to 2026),
+      # so the generator comes from the installed version instead of being named here.
+      - name: Find the Visual Studio generator
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          $generator = @{ "16" = "Visual Studio 16 2019"; "17" = "Visual Studio 17 2022"; "18" = "Visual Studio 18 2026" }["$version".Split(".")[0]]
+          if (-not $generator) { throw "No supported Visual Studio with the C++ tools (found '$version')" }
+          Write-Host "Using $generator ($version)"
+          "GENERATOR=$generator" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # /WX is set in CMakeLists.txt. TLS verification is explicit: the WebView2 SDK is fetched
+      # at configure time and CMake before 3.31 leaves file(DOWNLOAD) verification off.
+      - name: Configure and build
+        run: |
+          cmake -S Desktop/Windows -B Desktop/Windows/build -G "$env:GENERATOR" -A x64 -DCMAKE_TLS_VERIFY=ON
+          cmake --build Desktop/Windows/build --config Release
+
+      - name: Unit tests
+        run: ctest --test-dir Desktop/Windows/build -C Release --output-on-failure --no-tests=error
+
+      - name: Proof runs
+        shell: pwsh
+        working-directory: Desktop/Windows/build/Sample/Release
+        env:
+          STASH_NATIVE_DESKTOP_LOG: stderr
+        run: |
+          foreach ($mode in "local", "secure") {
+            $lines = & .\StashNativeDesktopSample.exe -stash-auto $mode 2>&1 | ForEach-Object { "$_" }
+            $lines
+            if (-not ($lines -match "STASH-PROOF ${mode}: RESULT: PASS")) { exit 1 }
+          }
+
+  windows-arm64:
+    name: Desktop Windows host (ARM64 build)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The runner image's Visual Studio changes over time (windows-latest moved from 2022 to 2026),
+      # so the generator comes from the installed version instead of being named here.
+      - name: Find the Visual Studio generator
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $version = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          $generator = @{ "16" = "Visual Studio 16 2019"; "17" = "Visual Studio 17 2022"; "18" = "Visual Studio 18 2026" }["$version".Split(".")[0]]
+          if (-not $generator) { throw "No supported Visual Studio with the C++ tools (found '$version')" }
+          Write-Host "Using $generator ($version)"
+          "GENERATOR=$generator" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Cross-compiled on the x64 runner, so only the build is checked here; the tests and proof
+      # runs need an ARM64 machine (the workspace's Windows VM on Apple silicon is one).
+      - name: Configure and build
+        run: |
+          cmake -S Desktop/Windows -B Desktop/Windows/build-arm64 -G "$env:GENERATOR" -A ARM64 -DCMAKE_TLS_VERIFY=ON
+          cmake --build Desktop/Windows/build-arm64 --config Release --target StashNativeDesktop
