@@ -127,7 +127,8 @@ static BOOL StashReduceMotion(void) {
 // The standalone window's content size: the card within the screen's visible frame.
 - (NSRect)standaloneFrameCenteredOn:(NSPoint)center screen:(NSScreen *)screen {
     NSRect visible = (screen ?: NSScreen.mainScreen).visibleFrame;
-    NSSize size = [self cardSizeForAvailableSize:visible.size];
+    NSRect available = [NSWindow contentRectForFrameRect:visible styleMask:_standaloneWindow.styleMask];
+    NSSize size = [self cardSizeForAvailableSize:available.size];
     NSRect content = NSMakeRect(0, 0, size.width, size.height);
     NSRect frame = [NSWindow frameRectForContentRect:content styleMask:_standaloneWindow.styleMask];
     frame.origin = NSMakePoint(std::floor(center.x - frame.size.width / 2.0), std::floor(center.y - frame.size.height / 2.0));

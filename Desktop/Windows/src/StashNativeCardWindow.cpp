@@ -287,10 +287,17 @@ RECT Presenter::standaloneFrame(bool keepCenter) const {
     GetMonitorInfoW(monitor, &info);
     RECT work = info.rcWork;
     double scale = standalone_ != nullptr ? dpiScale(standalone_) : dpiScale(nullptr);
-    CardGeometry g = resolveCardGeometry(config_, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    const DWORD style = WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX;
+    RECT chrome = {};
+    const UINT dpi = static_cast<UINT>(std::lround(scale * 96.0));
+    AdjustWindowRectExForDpi(&chrome, style, FALSE, 0, dpi);
+    const int chromeWidth = chrome.right - chrome.left;
+    const int chromeHeight = chrome.bottom - chrome.top;
+    CardGeometry g = resolveCardGeometry(config_, (work.right - work.left - chromeWidth) / scale,
+                                         (work.bottom - work.top - chromeHeight) / scale);
     RECT frame = {0, 0, static_cast<int>(g.width * scale),
                   static_cast<int>((expanded_ ? g.expandedHeight : g.restingHeight) * scale)};
-    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
     int fw = frame.right - frame.left;
     int fh = frame.bottom - frame.top;
     int cx = (work.left + work.right) / 2;

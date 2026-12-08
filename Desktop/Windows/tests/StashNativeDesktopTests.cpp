@@ -1,7 +1,10 @@
 // Windows-side checks: web message parsing, the per-game user data folder, the header-only
 // facade (config serialization and listener dispatch) and the ABI version through the DLL.
 // The shared contract vectors run in Desktop/shared/tests on every platform.
+#include <windows.h>
+
 #include <clocale>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -189,7 +192,53 @@ static void testAbiThroughDll() {
     stash::StashNative::setInspectableWebViewsEnabled(false);
 }
 
-int main() {
+static bool gStandaloneExpanded = false;
+
+static void STASH_NATIVE_DESKTOP_CALL standaloneEvent(const char *type, const char *, void *) {
+    if (std::string(type) == STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS) {
+        gStandaloneExpanded = true;
+    }
+}
+
+static void testStandaloneFitsWorkArea() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    StashNativeDesktop_SetEventCallback(standaloneEvent, nullptr);
+    StashNativeDesktop_OpenCard(
+        "data:text/html,<script>window.addEventListener('load',function(){window.stash_sdk.expand();"
+        "setTimeout(function(){window.stash_sdk.onPaymentSuccess({});},700);});</script>",
+        "{\"presentation\":\"window\",\"edgeMargin\":0,\"maximumContentHeight\":0,\"autoClose\":false}");
+    const ULONGLONG deadline = GetTickCount64() + 15000;
+    while (!gStandaloneExpanded && GetTickCount64() < deadline) {
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        Sleep(10);
+    }
+    CHECK(gStandaloneExpanded);
+    HWND window = FindWindowW(L"StashNativeDesktopStandalone", nullptr);
+    CHECK(window != nullptr);
+    if (window) {
+        RECT frame = {}, client = {};
+        GetWindowRect(window, &frame);
+        GetClientRect(window, &client);
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        CHECK(GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info));
+        CHECK(frame.left >= info.rcWork.left && frame.top >= info.rcWork.top);
+        CHECK(frame.right <= info.rcWork.right && frame.bottom <= info.rcWork.bottom);
+        CHECK(std::abs((client.right - client.left) * 96.0 / GetDpiForWindow(window) - 400.0) < 1);
+    }
+    StashNativeDesktop_Shutdown();
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && std::string(argv[1]) == "--standalone-proof") {
+        testStandaloneFitsWorkArea();
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     testWebMessageParsing();
     testTelemetryReply();
     testUserDataFolder();

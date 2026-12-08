@@ -67,6 +67,7 @@ Settings Settings::load() {
     std::string savedAppId = readValue(key, L"appId");
     if (!savedAppId.empty()) {
         s.appId = savedAppId;
+        s.ingressSecret = savedAppId == kDefaultAppId ? kDefaultIngressSecret : "";
     }
     std::string env = readValue(key, L"environment");
     s.environment = env == "production" ? Environment::Production : env == "staging" ? Environment::Staging : Environment::Test;

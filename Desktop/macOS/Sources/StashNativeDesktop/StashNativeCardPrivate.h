@@ -116,6 +116,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resetPresentationState;
 - (void)prewarm;
 - (void)shutdown;
+- (void)shutdownResources;
 
 /// Atomic mirrors of the session state, readable from any thread.
 - (BOOL)isCurrentlyPresented;

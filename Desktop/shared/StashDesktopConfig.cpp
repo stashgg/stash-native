@@ -57,8 +57,8 @@ CardGeometry resolveCardGeometry(const SurfaceConfig &raw, double hostWidth, dou
         g.restingHeight = std::min(config.preferredContentHeight, g.expandedHeight);
         return g;
     }
-    double availableWidth = std::max(hostWidth - 2 * config.edgeMargin, kMinCardWidth);
-    double availableHeight = std::max(hostHeight - 2 * config.edgeMargin, kMinCardHeight);
+    double availableWidth = std::max(hostWidth - 2 * config.edgeMargin, 0.0);
+    double availableHeight = std::max(hostHeight - 2 * config.edgeMargin, 0.0);
     g.width = std::min(config.preferredContentWidth, availableWidth);
     double maximum = config.maximumContentHeight > 0 ? config.maximumContentHeight : availableHeight;
     g.expandedHeight = std::min(maximum, availableHeight);

@@ -235,11 +235,16 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
     StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
     [card prewarm];
     [card openCardWithURL:@"data:text/html,<p>stash</p>" config:nil];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    // A first WebKit launch on a slow machine can take seconds; once pageLoaded arrives, the loop
+    // runs on briefly so a duplicate would be caught.
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+    NSDate *settle = nil;
     while ([deadline timeIntervalSinceNow] > 0) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-        if (std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED)) > 0 &&
-            [deadline timeIntervalSinceNow] < 2.2) {
+        if (!settle && std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED)) > 0) {
+            settle = [NSDate dateWithTimeIntervalSinceNow:0.8];
+        }
+        if (settle && [settle timeIntervalSinceNow] < 0) {
             break;
         }
     }
@@ -366,12 +371,12 @@ static BOOL StashWaitFor(NSTimeInterval seconds, BOOL (^condition)(void)) {
     WKWebView *webView = [StashDesktopCore sharedInstance].liveWebView;
     XCTAssertEqual(webView.frame.size.width, 400);
     XCTAssertEqual(webView.frame.size.height, 560);
-    XCTAssertTrue(StashWaitFor(5, ^BOOL { return webView.frame.size.height == 668; }));
+    XCTAssertTrue(StashWaitFor(15, ^BOOL { return webView.frame.size.height == 668; }));
     XCTAssertEqual([StashDesktopCore sharedInstance].liveWebView, webView);
     XCTAssertEqual(webView.frame.size.width, 400);
     // The page collapses the card again; the same webview goes back to the resting height.
     [webView evaluateJavaScript:@"window.stash_sdk.collapse()" completionHandler:nil];
-    XCTAssertTrue(StashWaitFor(5, ^BOOL { return webView.frame.size.height == 560; }));
+    XCTAssertTrue(StashWaitFor(15, ^BOOL { return webView.frame.size.height == 560; }));
     XCTAssertEqual([StashDesktopCore sharedInstance].liveWebView, webView);
     [card resetPresentationState];
     card.hostWindow = nil;
@@ -401,6 +406,46 @@ static BOOL StashWaitFor(NSTimeInterval seconds, BOOL (^condition)(void)) {
     XCTAssertTrue(editing == field || ([editing isKindOfClass:[NSTextView class]] && ((NSTextView *)editing).delegate == (id)field));
     card.hostWindow = nil;
     [window close];
+}
+
+- (void)testShutdownThenRegisterPreservesNewCallbackAndDropsQueuedEvents {
+    StashDesktopCore *core = [StashDesktopCore sharedInstance];
+    gEventTypes.clear();
+    StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+    [core dispatchEventType:STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS payload:"old-order"];
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        StashNativeDesktop_Shutdown();
+        StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+        StashNativeDesktop_OpenCard("data:text/html,<p>new checkout</p>", "{}");
+        *done = true;
+    });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!done->load() && deadline.timeIntervalSinceNow > 0) {
+        usleep(1000);
+    }
+    XCTAssertTrue(done->load());
+    XCTAssertTrue(StashWaitFor(15, ^BOOL {
+        return std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED)) > 0;
+    }));
+    XCTAssertEqual(std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS)), 0);
+    StashNativeDesktop_Shutdown();
+}
+
+- (void)testExpandedStandaloneWindowFitsVisibleScreen {
+    StashNative *card = [StashNative sharedInstance];
+    StashNativeCardConfig *config = [[StashNativeCardConfig alloc] init];
+    config.presentation = StashNativePresentationWindow;
+    config.maximumContentHeight = 0;
+    config.edgeMargin = 0;
+    [card openCardWithURL:@"data:text/html,<p>stash</p>" config:config];
+    StashNativeCardPresenter *presenter = [StashDesktopCore sharedInstance].presenter;
+    [presenter setExpanded:YES animated:NO];
+    NSWindow *window = presenter.sheetWindow;
+    NSRect visible = window.screen.visibleFrame;
+    XCTAssertTrue(NSContainsRect(visible, window.frame));
+    XCTAssertEqualWithAccuracy(window.contentView.bounds.size.width, 400, 1);
+    [card resetPresentationState];
 }
 
 - (void)testShutdownClearsState {

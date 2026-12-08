@@ -405,9 +405,13 @@ static void testCardGeometry() {
     // The margin follows the config.
     g = resolveCardGeometry(parseSurfaceConfig("{\"edgeMargin\":100,\"maximumContentHeight\":0}"), 1920, 1080);
     CHECK(near(g.expandedHeight, 880));
-    // A tiny host never shrinks the card below the minimum.
+    // Available space takes precedence over minimum dimensions.
     g = resolveCardGeometry(card, 100, 100);
-    CHECK(near(g.width, kMinCardWidth) && near(g.restingHeight, kMinCardHeight) && near(g.expandedHeight, kMinCardHeight));
+    CHECK(near(g.width, 68) && near(g.restingHeight, 68) && near(g.expandedHeight, 68));
+    g = resolveCardGeometry(parseSurfaceConfig("{\"edgeMargin\":200}"), 500, 500);
+    CHECK(near(g.width, 100) && near(g.expandedHeight, 100));
+    g = resolveCardGeometry(parseSurfaceConfig("{\"edgeMargin\":300}"), 500, 500);
+    CHECK(near(g.width, 0) && near(g.expandedHeight, 0));
     // No host: the preferred size, expanded to the maximum, or to the preferred height when it is 0.
     g = resolveCardGeometry(card, 0, 0);
     CHECK(near(g.width, 400) && near(g.restingHeight, 560) && near(g.expandedHeight, 720));
@@ -776,6 +780,22 @@ static void testTelemetry() {
         "\"timing\":{\"firstCallAt\":1000,\"pageLoadStartedAt\":1000,\"pageLoadedAt\":null,\"pageLoadTimeMs\":null}}";
     CHECK_EQ(before, std::string(expected));
     CHECK(json::isObject(before));
+    const std::string originalLocale = std::setlocale(LC_NUMERIC, nullptr);
+    bool commaLocale = false;
+    for (const char *candidate : {"de_DE.UTF-8", "de_DE", "German_Germany.1252"}) {
+        if (std::setlocale(LC_NUMERIC, candidate)) {
+            commaLocale = true;
+            CHECK_EQ(s.telemetryJson(f), before);
+            CHECK_EQ(std::string(std::localeconv()->decimal_point), std::string(","));
+            break;
+        }
+    }
+#if defined(__APPLE__) || defined(_WIN32)
+    CHECK(commaLocale);
+#else
+    (void)commaLocale;
+#endif
+    std::setlocale(LC_NUMERIC, originalLocale.c_str());
     // After the page finished and the page expanded the card; firstCallAt stays the first call.
     h.now = 1500;
     s.handlePageFinished(420.4);

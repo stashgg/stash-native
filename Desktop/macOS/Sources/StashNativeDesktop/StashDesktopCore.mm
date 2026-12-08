@@ -88,6 +88,7 @@ private:
     std::recursive_mutex _callbackMutex;
     StashNativeDesktopEventCallback _callback;
     void *_callbackUserData;
+    uint64_t _callbackGeneration;
 }
 
 + (instancetype)sharedInstance {
@@ -156,6 +157,7 @@ private:
 
 - (void)setEventCallback:(StashNativeDesktopEventCallback)callback userData:(void *)userData {
     std::lock_guard<std::recursive_mutex> lock(_callbackMutex);
+    ++_callbackGeneration;
     _callback = callback;
     _callbackUserData = userData;
 }
@@ -170,9 +172,17 @@ private:
     std::string payloadCopy = payload;
     // Type and size only: payloads carry checkout URLs and order data, which never belong in logs.
     STASH_DESKTOP_LOG(@"StashNativeDesktop: event %s (%zu bytes)", type.c_str(), payload.size());
+    uint64_t generation;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_callbackMutex);
+        generation = _callbackGeneration;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         {
             std::lock_guard<std::recursive_mutex> lock(self->_callbackMutex);
+            if (self->_callbackGeneration != generation) {
+                return;
+            }
             if (self->_callback != nullptr) {
                 self->_callback(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
             }
@@ -468,6 +478,11 @@ static std::string StashTelemetryText(NSString *value) {
 }
 
 - (void)shutdown {
+    [self setEventCallback:nullptr userData:nullptr];
+    [self shutdownResources];
+}
+
+- (void)shutdownResources {
     if (_session) {
         _session->reset();
         _session.reset();
@@ -475,7 +490,6 @@ static std::string StashTelemetryText(NSString *value) {
     [self closeSurface];
     _prewarmedWebView = nil;
     _prewarmNavigation = nil;
-    [self setEventCallback:nullptr userData:nullptr];
     [self refreshStateMirrors];
 }
 

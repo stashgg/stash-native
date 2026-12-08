@@ -47,10 +47,6 @@ SurfaceConfig normalizedConfig(const SurfaceConfig &config);
 // Parses and normalizes the wrapper JSON. NULL, empty or malformed JSON yields the defaults.
 SurfaceConfig parseSurfaceConfig(const std::string &json);
 
-// The card never shrinks below this, even in a tiny host window.
-const double kMinCardWidth = 200;
-const double kMinCardHeight = 240;
-
 struct CardGeometry {
     double width;
     double restingHeight;
@@ -58,7 +54,7 @@ struct CardGeometry {
 };
 
 // Available space wins, as on mobile. The host's content size minus the edge margin on each side is
-// what is available (never below the minimum card size). The width is the preferred width within
+// what is available, clamped to zero. The width is the preferred width within
 // it. The expanded height is the maximum (or everything available when the maximum is 0) within
 // it, and the resting height is the preferred height, limited by the expanded height. A host size
 // <= 0 means no host: the preferred size, with an expanded height of the maximum (the preferred

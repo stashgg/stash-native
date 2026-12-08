@@ -104,7 +104,7 @@ const char *StashNativeDesktop_GetVersion(void) {
 void StashNativeDesktop_Shutdown(void) {
     [[StashDesktopCore sharedInstance] setEventCallback:nullptr userData:nullptr];
     StashRunOnMain(^{
-        [[StashDesktopCore sharedInstance] shutdown];
+        [[StashDesktopCore sharedInstance] shutdownResources];
     });
 }
 

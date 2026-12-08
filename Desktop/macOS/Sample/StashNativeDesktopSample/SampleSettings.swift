@@ -57,7 +57,7 @@ enum SampleSettings {
         }
         set { sessionSecret = newValue }
     }
-    private static var sessionSecret = defaultIngressSecret
+    private static var sessionSecret = appId == defaultAppId ? defaultIngressSecret : ""
     private static let purgeLegacySecret: Void = defaults.removeObject(forKey: "stash.ingressSecret")
 
     static var environment: StashEnvironment {

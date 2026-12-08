@@ -132,6 +132,12 @@ jobs:
             if (-not ($lines -match "STASH-PROOF ${mode}: RESULT: PASS")) { exit 1 }
           }
 
+      - name: Standalone window fits the work area
+        shell: pwsh
+        run: |
+          & Desktop/Windows/build/Release/StashNativeDesktopTests.exe --standalone-proof
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
   windows-arm64:
     name: Desktop Windows host (ARM64 build)
     runs-on: windows-latest

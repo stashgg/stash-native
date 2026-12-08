@@ -3,6 +3,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 #include "../include/StashNativeDesktop.h"
 #include "../include/StashNativeDesktopVersion.h"
@@ -38,13 +41,10 @@ std::string jsonNumber(double value) {
     if (value < 0 || !std::isfinite(value)) {
         return "null";
     }
-    char buf[40];
-    if (value == std::floor(value) && value < 9.0e15) {
-        std::snprintf(buf, sizeof(buf), "%.0f", value);
-    } else {
-        std::snprintf(buf, sizeof(buf), "%.2f", value);
-    }
-    return buf;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(value == std::floor(value) && value < 9.0e15 ? 0 : 2) << value;
+    return out.str();
 }
 
 std::string jsonInteger(int64_t value) {
