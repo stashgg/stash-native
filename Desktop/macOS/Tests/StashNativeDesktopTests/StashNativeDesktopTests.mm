@@ -41,6 +41,17 @@ static void STASH_NATIVE_DESKTOP_CALL RecordEvent(const char *type, const char *
 }
 @end
 
+@interface StashRecordingDelegate : NSObject <StashNativeDelegate>
+@property (nonatomic) NSUInteger successCount;
+@end
+
+@implementation StashRecordingDelegate
+- (void)stashNativeDidCompletePaymentWithOrder:(NSString *)order {
+    (void)order;
+    self.successCount++;
+}
+@end
+
 @interface StashNativeDesktopTests : XCTestCase
 @end
 
@@ -446,6 +457,61 @@ static BOOL StashWaitFor(NSTimeInterval seconds, BOOL (^condition)(void)) {
     XCTAssertTrue(NSContainsRect(visible, window.frame));
     XCTAssertEqualWithAccuracy(window.contentView.bounds.size.width, 400, 1);
     [card resetPresentationState];
+}
+
+- (void)testClearingCCallbackPreservesIndependentDelegateDelivery {
+    StashNative *card = [StashNative sharedInstance];
+    StashRecordingDelegate *delegate = [[StashRecordingDelegate alloc] init];
+    card.delegate = delegate;
+    gEventTypes.clear();
+    StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+    [[StashDesktopCore sharedInstance] dispatchEventType:STASH_NATIVE_DESKTOP_EVENT_PAYMENT_SUCCESS payload:"order"];
+    StashNativeDesktop_SetEventCallback(nullptr, nullptr);
+    XCTAssertTrue(StashWaitFor(3, ^BOOL { return delegate.successCount == 1; }));
+    XCTAssertTrue(gEventTypes.empty());
+    card.delegate = nil;
+}
+
+- (void)testMainThreadOpenOvertakesPendingShutdownWithoutBeingClosed {
+    StashNative *card = [StashNative sharedInstance];
+    [card openCardWithURL:@"data:text/html,<p>old checkout</p>" config:nil];
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        StashNativeDesktop_Shutdown();
+        done->store(true);
+    });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!done->load() && deadline.timeIntervalSinceNow > 0) {
+        usleep(1000);
+    }
+    XCTAssertTrue(done->load());
+    gEventTypes.clear();
+    StashNativeDesktop_SetEventCallback(RecordEvent, nullptr);
+    [card openCardWithURL:@"data:text/html,<p>new checkout</p>" config:nil];
+    XCTAssertTrue(StashWaitFor(15, ^BOOL {
+        return std::count(gEventTypes.begin(), gEventTypes.end(), std::string(STASH_NATIVE_DESKTOP_EVENT_PAGE_LOADED)) > 0;
+    }));
+    XCTAssertTrue(card.isCurrentlyPresented);
+    StashNativeDesktop_Shutdown();
+}
+
+- (void)testQueuedShutdownOpenShutdownKeepsCallOrder {
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto drained = std::make_shared<std::atomic<bool>>(false);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        StashNativeDesktop_Shutdown();
+        StashNativeDesktop_OpenCard("data:text/html,<p>checkout</p>", "{}");
+        StashNativeDesktop_Shutdown();
+        dispatch_async(dispatch_get_main_queue(), ^{ drained->store(true); });
+        done->store(true);
+    });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!done->load() && deadline.timeIntervalSinceNow > 0) {
+        usleep(1000);
+    }
+    XCTAssertTrue(done->load());
+    XCTAssertTrue(StashWaitFor(3, ^BOOL { return drained->load(); }));
+    XCTAssertFalse(StashNativeDesktop_IsCurrentlyPresented());
 }
 
 - (void)testShutdownClearsState {

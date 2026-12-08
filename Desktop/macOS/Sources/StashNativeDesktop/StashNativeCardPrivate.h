@@ -117,6 +117,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)prewarm;
 - (void)shutdown;
 - (void)shutdownResources;
+/// Shutdown tokens preserve call order when main-thread operations overtake queued cleanup.
+- (uint64_t)requestShutdown;
+- (uint64_t)pendingShutdownToken;
+- (void)completeShutdownThrough:(uint64_t)token;
 
 /// Atomic mirrors of the session state, readable from any thread.
 - (BOOL)isCurrentlyPresented;
