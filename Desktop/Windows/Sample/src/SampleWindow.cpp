@@ -3,6 +3,8 @@
 
 #include "Sample.hpp"
 
+#include <algorithm>
+
 #include <windowsx.h>
 
 #include <cstdio>
@@ -421,13 +423,18 @@ HWND createSampleWindow(HINSTANCE instance) {
     std::wstring title = L"Stash Native Desktop Sample " + widen(stash::StashNative::getVersion());
     RECT frame = {0, 0, px(676), px(690)};
     AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
-    // Fit a small screen: the card is laid out in this window, and part of it off screen helps nobody.
     RECT work = {};
-    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) && frame.bottom - frame.top > work.bottom - work.top) {
-        frame.bottom = frame.top + (work.bottom - work.top);
+    int x = CW_USEDEFAULT;
+    int y = CW_USEDEFAULT;
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+        const int width = std::min<int>(frame.right - frame.left, work.right - work.left);
+        const int height = std::min<int>(frame.bottom - frame.top, work.bottom - work.top);
+        frame = {0, 0, width, height};
+        x = work.left + (work.right - work.left - width) / 2;
+        y = work.top + (work.bottom - work.top - height) / 2;
     }
-    g_window.hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                                    CW_USEDEFAULT, frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
+    g_window.hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x,
+                                    y, frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
     NONCLIENTMETRICSW metrics = {};
     metrics.cbSize = sizeof(metrics);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
