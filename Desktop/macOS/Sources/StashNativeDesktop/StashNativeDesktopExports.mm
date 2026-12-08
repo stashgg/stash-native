@@ -11,10 +11,16 @@
 #include <string>
 
 static void StashRunOnMain(dispatch_block_t block) {
-    if ([NSThread isMainThread]) {
+    StashDesktopCore *core = [StashDesktopCore sharedInstance];
+    uint64_t token = [core pendingShutdownToken];
+    dispatch_block_t operation = ^{
+        [core completeShutdownThrough:token];
         block();
+    };
+    if ([NSThread isMainThread]) {
+        operation();
     } else {
-        dispatch_async(dispatch_get_main_queue(), block);
+        dispatch_async(dispatch_get_main_queue(), operation);
     }
 }
 
@@ -102,10 +108,14 @@ const char *StashNativeDesktop_GetVersion(void) {
 // The callback is cleared before this returns, as with SetEventCallback(NULL); the webviews are
 // released on the main queue.
 void StashNativeDesktop_Shutdown(void) {
-    [[StashDesktopCore sharedInstance] setEventCallback:nullptr userData:nullptr];
-    StashRunOnMain(^{
-        [[StashDesktopCore sharedInstance] shutdownResources];
-    });
+    StashDesktopCore *core = [StashDesktopCore sharedInstance];
+    uint64_t token = [core requestShutdown];
+    dispatch_block_t cleanup = ^{ [core completeShutdownThrough:token]; };
+    if ([NSThread isMainThread]) {
+        cleanup();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), cleanup);
+    }
 }
 
 }  // extern "C"

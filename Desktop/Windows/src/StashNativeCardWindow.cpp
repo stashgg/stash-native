@@ -320,6 +320,7 @@ bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t
     }
     registerClasses();
     host_ = host;
+    previousFocus_ = GetFocus();
     config_ = config;
     cardArgb_ = cardArgb;
     dark_ = cardArgb == theme::kDarkBackgroundArgb;
@@ -385,7 +386,6 @@ bool Presenter::presentAttached(HWND host, const SurfaceConfig &config, uint32_t
     live_ = true;
     // Keyboard input belongs to the checkout from this moment, not once the asynchronous
     // WebView2 controller has been created and moved focus; the game's focus comes back on hide.
-    previousFocus_ = GetFocus();
     SetFocus(card_);
     setLoading(true);
     return true;
@@ -424,7 +424,10 @@ bool Presenter::presentStandalone(const SurfaceConfig &config, uint32_t cardArgb
         teardown();
         return false;
     }
-    previousFocus_ = GetForegroundWindow();
+    previousFocus_ = GetFocus();
+    if (previousFocus_ == nullptr) {
+        previousFocus_ = GetForegroundWindow();
+    }
     ShowWindow(standalone_, SW_SHOW);
     SetForegroundWindow(standalone_);
     live_ = true;
@@ -574,7 +577,8 @@ void Presenter::hide() {
     previousFocus_ = nullptr;
     if (focusTarget != nullptr && IsWindow(focusTarget)) {
         if (standalone) {
-            SetForegroundWindow(focusTarget);
+            SetForegroundWindow(GetAncestor(focusTarget, GA_ROOT));
+            SetFocus(focusTarget);
         } else {
             SetFocus(focusTarget);
         }

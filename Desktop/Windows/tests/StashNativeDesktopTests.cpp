@@ -233,9 +233,32 @@ static void testStandaloneFitsWorkArea() {
     StashNativeDesktop_Shutdown();
 }
 
+static void testFallbackRestoresGameControlFocus() {
+    HWND host = CreateWindowExW(0, L"STATIC", L"Stash focus regression", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                0, 0, 500, 400, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK(host != nullptr);
+    HWND field = CreateWindowExW(0, L"EDIT", L"Game input", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                 20, 20, 150, 30, host, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK(field != nullptr);
+    SetForegroundWindow(host);
+    SetFocus(field);
+    CHECK(GetFocus() == field);
+    StashNativeDesktop_SetHostWindow(host);
+    // This test executable has no Windows 8+ compatibility manifest, so attached creation fails.
+    StashNativeDesktop_OpenCard("data:text/html,<p>checkout</p>", "{}");
+    CHECK(FindWindowW(L"StashNativeDesktopStandalone", nullptr) != nullptr);
+    StashNativeDesktop_Dismiss();
+    CHECK(GetForegroundWindow() == host);
+    CHECK(GetFocus() == field);
+    StashNativeDesktop_Shutdown();
+    StashNativeDesktop_SetHostWindow(nullptr);
+    DestroyWindow(host);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::string(argv[1]) == "--standalone-proof") {
         testStandaloneFitsWorkArea();
+        testFallbackRestoresGameControlFocus();
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }

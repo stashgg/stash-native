@@ -11,10 +11,16 @@
 #include <cstdlib>
 
 static void StashRunOnMain(dispatch_block_t block) {
-    if ([NSThread isMainThread]) {
+    StashDesktopCore *core = [StashDesktopCore sharedInstance];
+    uint64_t token = [core pendingShutdownToken];
+    dispatch_block_t operation = ^{
+        [core completeShutdownThrough:token];
         block();
+    };
+    if ([NSThread isMainThread]) {
+        operation();
     } else {
-        dispatch_async(dispatch_get_main_queue(), block);
+        dispatch_async(dispatch_get_main_queue(), operation);
     }
 }
 
@@ -103,9 +109,7 @@ static void StashRunOnMain(dispatch_block_t block) {
 }
 
 - (void)shutdown {
-    StashRunOnMain(^{
-        [[StashDesktopCore sharedInstance] shutdown];
-    });
+    StashNativeDesktop_Shutdown();
 }
 
 @end

@@ -89,6 +89,8 @@ private:
     StashNativeDesktopEventCallback _callback;
     void *_callbackUserData;
     uint64_t _callbackGeneration;
+    std::atomic<uint64_t> _shutdownRequested;
+    uint64_t _shutdownCompleted;
 }
 
 + (instancetype)sharedInstance {
@@ -108,6 +110,7 @@ private:
         _messageProxy = [[StashDesktopMessageProxy alloc] initWithCore:self];
         _presentedMirror = false;
         _processingMirror = false;
+        _shutdownRequested.store(0);
     }
     return self;
 }
@@ -180,10 +183,7 @@ private:
     dispatch_async(dispatch_get_main_queue(), ^{
         {
             std::lock_guard<std::recursive_mutex> lock(self->_callbackMutex);
-            if (self->_callbackGeneration != generation) {
-                return;
-            }
-            if (self->_callback != nullptr) {
+            if (self->_callbackGeneration == generation && self->_callback != nullptr) {
                 self->_callback(typeCopy.c_str(), payloadCopy.c_str(), self->_callbackUserData);
             }
         }
@@ -477,9 +477,25 @@ static std::string StashTelemetryText(NSString *value) {
     });
 }
 
-- (void)shutdown {
+- (uint64_t)requestShutdown {
     [self setEventCallback:nullptr userData:nullptr];
+    return _shutdownRequested.fetch_add(1) + 1;
+}
+
+- (uint64_t)pendingShutdownToken {
+    return _shutdownRequested.load();
+}
+
+- (void)completeShutdownThrough:(uint64_t)token {
+    if (token <= _shutdownCompleted) {
+        return;
+    }
+    _shutdownCompleted = token;
     [self shutdownResources];
+}
+
+- (void)shutdown {
+    [self completeShutdownThrough:[self requestShutdown]];
 }
 
 - (void)shutdownResources {
