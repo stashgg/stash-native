@@ -41,6 +41,9 @@ jobs:
           HS_TEMP: ${{ runner.temp }}
         run: python3 -m unittest discover -s .github/scripts -p 'test_package_desktop.py'
 
+      - name: Test sample data and instance interchange
+        run: node --test Desktop/shared/sample-tests/model.test.cjs
+
       - name: Build and run the shared contract tests
         run: |
           cmake -S Desktop/shared -B Desktop/shared-build -DCMAKE_BUILD_TYPE=Release
@@ -102,6 +105,12 @@ jobs:
           brew install swiftlint
           swiftlint lint Desktop/macOS/Sample/StashNativeDesktopSample --strict --config .swiftlint.yml
 
+      - name: Sample UI interaction checks
+        run: |
+          set -o pipefail
+          "$SAMPLE" -stash-ui-proof 2>&1 | tee sample-ui.log
+          grep -q 'STASH-UI: RESULT: PASS' sample-ui.log
+
   windows:
     name: Desktop Windows host and sample (x64)
     runs-on: windows-latest
@@ -142,6 +151,14 @@ jobs:
             $lines
             if (-not ($lines -match "STASH-PROOF ${mode}: RESULT: PASS")) { exit 1 }
           }
+
+      - name: Sample UI interaction checks
+        shell: pwsh
+        working-directory: Desktop/Windows/build/Sample/Release
+        run: |
+          $lines = & .\StashNativeDesktopSample.exe -stash-ui-proof 2>&1 | ForEach-Object { "$_" }
+          $lines
+          if (-not ($lines -match "STASH-UI: RESULT: PASS")) { exit 1 }
 
       - name: Standalone window fits the work area
         shell: pwsh

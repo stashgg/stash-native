@@ -32,6 +32,8 @@ final class ProofRunner {
     /// Offline pages: next to the executable when the sample was packaged (the CI artifact ships
     /// them in test-pages/), otherwise the source tree the binary was built from.
     static func testPageUrl(_ name: String) -> String {
+        if let page = Bundle.main.resourceURL?.appendingPathComponent("test-pages/\(name)"),
+           FileManager.default.fileExists(atPath: page.path) { return page.absoluteString }
         if let executableDir = Bundle.main.executableURL?.deletingLastPathComponent() {
             let packaged = executableDir.appendingPathComponent("test-pages/\(name)")
             if FileManager.default.fileExists(atPath: packaged.path) {

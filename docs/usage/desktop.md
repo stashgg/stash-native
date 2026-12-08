@@ -62,6 +62,12 @@ Desktop has these platform differences:
 
 Build the macOS sample with `swift build --package-path Desktop --product StashNativeDesktopSample`. Build the Windows sample with `Desktop/Windows/build_plugin.ps1 -Arch x64 -RunTests`, selecting the installed Visual Studio generator when needed. Both samples use the same Howling Woods test instance as mobile.
 
+The samples have four screens: Test, Settings, Sample Shop, and Instances. Generate checkout or webshop links, edit request payloads, configure card dimensions and dismissal, and inspect callback summaries. Sample Shop uses the mobile samples' products and artwork, with local demo inventory after payment success. Production games must verify and grant purchases on their backend.
+
+Instances and payloads persist in macOS Keychain or a Windows DPAPI-protected file. Import and export use the mobile samples' JSON format. Exports contain ingress secrets; share them only with trusted testers. Generated checkout links stay in memory.
+
+`Desktop/macOS/build_sample.sh` builds a universal `.app` with its local UI and validation pages under `$HS_TEMP` (or `~/Temp`). Set `OUT_DIR` to choose another output directory. Windows builds copy those resources beside the sample executable; keep them together when distributing it. Run either sample with `-stash-ui-proof` to check settings, instance editing, payloads, import/export, callback display, and the shop UI.
+
 The sample's `-stash-auto local`, `sizes`, and `secure` modes check the offline bridge round trip, expand/collapse, and blocked insecure navigation. `-stash-auto remote -stash-url <checkout-url>` checks that a backend-generated checkout loads. On Windows, run `Desktop/Windows/build-x64/Release/StashNativeDesktopTests.exe --standalone-proof` in an interactive desktop session to check that an expanded standalone card fits inside the work area. Real payment and game-engine testing remains part of the validation matrix.
 
 Implementation details: [macOS](../architecture/desktop-macos.md) and [Windows](../architecture/desktop-windows.md).

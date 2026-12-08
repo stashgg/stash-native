@@ -29,7 +29,7 @@ let package = Package(
             name: "StashDesktopShared",
             dependencies: [],
             path: "shared",
-            exclude: ["tests", "test-pages", "CMakeLists.txt"],
+            exclude: ["tests", "test-pages", "sample-ui", "sample-tests", "CMakeLists.txt"],
             publicHeadersPath: ".",
             cxxSettings: [
                 .headerSearchPath("../include"),

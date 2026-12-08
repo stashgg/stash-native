@@ -14,32 +14,36 @@ struct SampleError: Error {
 enum LinkGenerator {
 
     /// POSTs the payload verbatim, signed with the HMAC helper, and returns the generated URL.
+    @discardableResult
     static func generateCheckoutUrl(environment: StashEnvironment,
                                     appId: String,
                                     ingressSecret: String,
                                     payload: String,
-                                    completion: @escaping (Result<String, SampleError>) -> Void) {
-        guard let url = URL(string: environment.apiBaseUrl + "/sdk/server/checkout_links/generate_quick_pay_url") else {
+                                    webshop: Bool = false,
+                                    completion: @escaping (Result<String, SampleError>) -> Void
+    ) -> URLSessionDataTask? {
+        let path = webshop ? "/sdk/server/generate_url" : "/sdk/server/checkout_links/generate_quick_pay_url"
+        guard let url = URL(string: environment.apiBaseUrl + path) else {
             completion(.failure(SampleError(message: "Bad endpoint URL")))
-            return
+            return nil
         }
         // Sign the exact bytes that go on the wire, then send them unchanged.
         let bodyData = Data(payload.utf8)
         guard !ingressSecret.isEmpty else {
             completion(.failure(SampleError(message: "Ingress secret is empty")))
-            return
+            return nil
         }
         guard let signature = StashHmac.signature(appId: appId, ingressSecretB64: ingressSecret, body: bodyData) else {
             completion(.failure(SampleError(message: "Ingress secret is not valid base64")))
-            return
+            return nil
         }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(signature, forHTTPHeaderField: "x-stash-hmac-signature")
         request.httpBody = bodyData
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             let result: Result<String, SampleError>
             if let error = error {
@@ -54,6 +58,8 @@ enum LinkGenerator {
                 result = .failure(SampleError(message: "Response had no url field"))
             }
             DispatchQueue.main.async { completion(result) }
-        }.resume()
+        }
+        task.resume()
+        return task
     }
 }

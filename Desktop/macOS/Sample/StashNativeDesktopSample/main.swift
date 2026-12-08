@@ -22,6 +22,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var proof: ProofRunner?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Stash Native SDK", action: #selector(NSApplication.terminate(_:)),
+                        keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+        NSApp.mainMenu = menu
         EventLog.shared.install()
         let mainWindow = SampleWindow()
         window = mainWindow
@@ -30,6 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StashNative.sharedInstance().hostWindow = mainWindow
         StashNative.sharedInstance().prewarm()
 
+        if CommandLine.arguments.contains("-stash-ui-proof") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+                print("STASH-UI: RESULT: FAIL (timeout)")
+                fflush(stdout)
+                exit(1)
+            }
+        }
         if let mode = argumentValue("-stash-auto") {
             let runner = ProofRunner(mode: mode, remoteUrl: argumentValue("-stash-url"))
             proof = runner
